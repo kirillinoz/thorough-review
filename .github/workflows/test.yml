@@ -8,14 +8,19 @@ permissions:
   contents: read
 
 jobs:
-  python:
+  linux:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python: ["3.9", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python }}
+          python-version: "3.13"
       - run: python -m unittest discover -s skill/thorough-review/tests
+
+  macos-system-python:
+    # The python3 that ships with macOS, which the skill's hooks and scripts run on by default.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: /usr/bin/python3 --version
+      - run: /usr/bin/python3 -m unittest discover -s skill/thorough-review/tests
