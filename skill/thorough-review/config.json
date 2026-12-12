@@ -1,0 +1,32 @@
+{
+  "main": {
+    "agent": "claude",
+    "model": "claude-opus-5-5",
+    "effort": "xhigh"
+  },
+  "workers": [
+    {
+      "key": "claude",
+      "label": "Claude",
+      "agent": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh",
+      "id_prefix": "C"
+    },
+    {
+      "key": "codex",
+      "label": "Codex",
+      "agent": "codex",
+      "model": "gpt-6.2-sol",
+      "effort": "xhigh",
+      "id_prefix": "X"
+    }
+  ],
+  "repro_workers": {
+    "min_rows": 6,
+    "max_workers": 3,
+    "agent": "claude",
+    "model": "claude-opus-5-5",
+    "effort": "xhigh"
+  }
+}

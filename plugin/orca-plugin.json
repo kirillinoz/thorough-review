@@ -1,0 +1,68 @@
+{
+  "manifestVersion": 2,
+  "id": "thorough-review",
+  "name": "Thorough Review",
+  "version": "0.1.0",
+  "description": "A Review PR button. Starts the /thorough-review skill in a workspace: Claude and Codex look for bugs independently, the main agent reproduces each finding locally and drafts PR comments. Nothing is posted.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "review",
+        "title": "Thorough Review",
+        "icon": "bug",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "review-pr",
+        "title": "Thorough Review: Review PR in This Workspace",
+        "when": "workspace"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "review-pr",
+        "text": "Review PR",
+        "icon": "bug",
+        "tooltip": "Thorough review of this workspace's PR: Claude + Codex analysis, local reproduction, comment drafts",
+        "command": "review-pr"
+      }
+    ],
+    "settings": [
+      {
+        "key": "model",
+        "title": "Main reviewer model",
+        "description": "Claude model id for the agent that merges the findings and reproduces them. The two analysis workers are set in the skill's config.json.",
+        "type": "string",
+        "default": "claude-opus-5-5",
+        "maxLength": 80
+      },
+      {
+        "key": "effort",
+        "title": "Main reviewer effort",
+        "type": "string",
+        "default": "xhigh",
+        "enum": ["low", "medium", "high", "xhigh", "max"]
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "terminal:send"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
+}
