@@ -77,7 +77,7 @@ containing `*` so nothing in that folder shows up in git:
       "evidence": "npx vitest run src/cart.repro.test.ts: expected 1699, received 1699.15",
       "repro": "expect(applyCoupon(1999, 15)).toBe(1699) fails with: expected 1699.15 to be 1699",
       "handback_reason": "",
-      "notes": "Anything the main reviewer should know, such as a narrower trigger than described."
+      "notes": "Anything the main reviewer should know, such as a narrower trigger than described, or what you saw that makes the bug worse or milder than its severity says."
     }
   ],
   "new_findings": [

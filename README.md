@@ -30,7 +30,9 @@ Code skill (the review itself) plus an optional Orca plugin (a **Review PR** but
    the first report while slower reviewers are still working. When many rows are left (6 or
    more by default), **repro workers** take groups of them in parallel, each in a throwaway
    workspace.
-5. The result is a **matrix**: finding × (Claude analysis, Codex analysis, reproduced).
+5. The result is a **matrix**: finding × (Claude analysis, Codex analysis, reproduced). Each
+   finding says why it has its severity. When reproduction shows a bug is worse or milder than
+   the reviewers rated it, the matrix marks it ↑ or ↓ and the finding says what changed.
 6. Each finding gets a **draft PR comment** with the line it pins to, the problem, how it was
    reproduced and a suggested fix. Nothing is posted until you say which ones ("post F2 and
    F5", "post all"). Posted comments don't name Claude or Codex or show the review's
@@ -106,6 +108,14 @@ python3 ~/.claude/skills/thorough-review/scripts/post.py .thorough-review/<run> 
 
 The matrix of who found what stays in the chat and in `report.md`. It is for you, not the PR
 author.
+
+### The desktop app
+
+With [Reven](https://github.com/kirillinoz/reven), a desktop app for macOS, installed, every
+review also opens there: a map of where the change sits, its steps in pseudo-code next to
+the exact diff, and the drafts on the lines where GitHub will show them, to edit, add to and
+post. Whether it opens by itself is one of the app's settings; `TR_VIEWER=off` keeps the skill
+from starting it. Without the app nothing changes.
 
 ## Before you run it
 
@@ -197,6 +207,7 @@ skill/thorough-review/
   scripts/repro_workers.py    plans, starts, collects and cleans up repro workers
   scripts/render.py           status, matrix checks, report, the PR comment format
   scripts/post.py             posts chosen findings as one GitHub review and records them
+  scripts/viewer.py           tells the desktop app about a new run, when it is installed
   scripts/stats.py            per-reviewer statistics from posted reviews and local run folders
   scripts/guard_local_only.py the local-only hook
   tests/

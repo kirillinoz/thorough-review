@@ -5,7 +5,7 @@
 // model or effort, and the main reviewer must run on the configured model at the configured
 // effort. `orca agent launch` takes both and opens the agent the way a new agent tab does.
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { ReviewStart } from './protocol'
+import type { RevenOpened, ReviewStart } from './protocol'
 
 const DEFAULT_MODEL = 'claude-opus-5-5'
 const DEFAULT_EFFORT = 'xhigh'
@@ -67,8 +67,25 @@ async function start(orca: OrcaWorkerApi, rawTarget: string | undefined): Promis
   }
 }
 
+// The helper terminal starts in the workspace, which is what the app is given. `-n` because a
+// running app gets no arguments otherwise; the second start hands them over and ends.
+export const OPEN_REVEN = 'open -n -a "Reven" --args "$PWD" && exit'
+
+async function openReven(orca: OrcaWorkerApi): Promise<RevenOpened> {
+  const context = await orca.host.call('workspace.readContext')
+  if (!context?.workspaceId) return { ok: false, message: 'Open a workspace first.' }
+  await orca.host.call('terminal.create', {
+    workspaceId: context.workspaceId,
+    title: 'Open in Reven',
+    command: OPEN_REVEN
+  })
+  return { ok: true, message: `Opening ${context.displayName} in Reven.` }
+}
+
 export default function activate(orca: OrcaWorkerApi): void {
   // The status bar button and the palette entry: review what is checked out here.
   orca.commands.register('review-pr', async () => (await start(orca, '')).message)
+  orca.commands.register('open-reven', async () => (await openReven(orca)).message)
+  orca.panels.handle('reviewer.open', () => openReven(orca))
   orca.panels.handle('review.start', ({ target }) => start(orca, target))
 }

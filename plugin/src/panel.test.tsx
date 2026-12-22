@@ -58,3 +58,18 @@ test('asks for a workspace when none is focused', async () => {
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
+
+test('opens the review in the app and says why when it cannot', async () => {
+  let answer = { ok: true, message: 'Opening Cart totals in Reven.' }
+  const host = mockHost({
+    results: { 'workspace.readContext': focused },
+    requests: { 'reviewer.open': () => answer }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ text: 'Open in Reven' })
+  assert.equal(view.find({ type: 'Callout' }), null)
+  answer = { ok: false, message: 'Open a workspace first.' }
+  await view.press({ text: 'Open in Reven' })
+  assert.equal(view.find({ type: 'Callout' })?.props.title, 'Not opened')
+  await view.unmount()
+})

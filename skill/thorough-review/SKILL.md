@@ -68,9 +68,13 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/prepare.py $ARGUMENTS
 It prints one JSON object. Act on `status`:
 
 - `ready`: the change is checked out here. Keep `run_dir`; every later step uses it. Tell the
-  user in one line what is under review (PR, base, head, size) and pass on any `warnings`. If a
-  warning says the local head is *behind* the PR and `git status` is clean, run
-  `git pull --ff-only`, then run `prepare.py` again and use the new run directory.
+  user in one line what is under review (PR, base, head, size) and pass on any `warnings`.
+  When `viewer` is true, say that the map and the steps of the change are being prepared in the
+  Reven app. The app reads this run directory as you fill it and keeps its own files
+  in `<run_dir>/viewer/`: leave that folder alone, and do nothing else for the app.
+- `behind`: the PR has newer commits than this clean checkout, and no run was created. Run
+  `update` (it only moves the branch forward), then run `prepare.py` again with the same
+  arguments. If `update` fails, add `--local-head` and tell the user which commit you review.
 - `elsewhere` or `missing`: this workspace is not the PR's. Run the commands in `handoff` in
   order: they start a fresh review agent in the PR's own workspace (creating that workspace
   from the PR head when none exists). Tell the user where the review continues, and stop. Do
@@ -184,7 +188,10 @@ the report sorts them by severity.
   did not report it. Two ids from one reviewer in one row is fine when it reported the same bug
   twice.
 - `file` and `line` are where the fix belongs, in the file at head. `severity` is your own call
-  after reading the code (`critical`, `high`, `medium`, `low`).
+  after reading the code, on the reviewers' scale: `critical` is data loss, a security hole or
+  a crash on a main path; `high` is wrong behavior users will hit; `medium` is wrong behavior in
+  a plausible edge case; `low` is minor or unlikely. Check it again once the row is reproduced
+  (Phase 5).
 - Fill `problem` and `fix` now, in your own words, from what you read: they are required.
 - `"needs_services": true` on a row that can only be shown with a running server, container or
   database. Those rows stay with you if repro workers are used.
@@ -283,6 +290,14 @@ identifiers and concrete values, and never refer to another finding by its F-num
   wrong result. State it as fact when reproduced.
 - `repro`: one command or the shortest steps, with observed against expected.
 - `fix`: one or two sentences in the imperative: what to change, where.
+- `severity_reason`: one sentence on why the row has its severity: who hits it, how often, what
+  breaks. It is for the user deciding what to post and is never posted. Base it on what
+  reproduction showed, not only on the reading: a trigger that needs a rare setting lowers a
+  row, a wrong value that gets saved raises it.
+- `severity_change`: needed when `severity` differs from the highest severity the reviewers gave
+  the row (the matrix marks those ↑ or ↓): one sentence on what moved it, such as "the repro
+  showed it only with `legacyPricing` on, which no current tenant uses". Refuted rows need
+  neither field.
 - `suggestion` (optional): the exact replacement for lines `line` to `end_line` of the file at
   head, whole lines with their indentation. Only when the fix is that local; leave it empty
   otherwise. It becomes a GitHub suggestion block when those lines are in the diff. When two
@@ -332,6 +347,8 @@ is `--all` too.
   post.
 - When the user wants to see a post before it goes out, run it with `--dry-run` and show its
   output as it is: that is exactly what would be posted.
+- The user can also post from the Reven app, which calls `post.py --draft`. It
+  records the same links in `review.json`, so read the file again before you edit it or post.
 - `post.py` refuses refuted findings (they are not bugs), findings posted already, posting
   while the review still runs, and text that mentions another finding by its F-number (reword
   that row). Pass on its reason; do not work around it. `--keep-mentions` is only for a match

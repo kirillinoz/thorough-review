@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "thorough-review",
   "name": "Thorough Review",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A Review PR button. Starts the /thorough-review skill in a workspace: Claude and Codex look for bugs independently, the main agent reproduces each finding locally and drafts PR comments. Nothing is posted.",
   "engines": {
     "orca": ">=1.4.248"
@@ -24,6 +24,11 @@
       {
         "id": "review-pr",
         "title": "Thorough Review: Review PR in This Workspace",
+        "when": "workspace"
+      },
+      {
+        "id": "open-reven",
+        "title": "Thorough Review: Open in Reven",
         "when": "workspace"
       }
     ],

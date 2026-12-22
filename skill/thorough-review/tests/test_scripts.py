@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -180,6 +181,7 @@ def finding(**over):
         "found_by": {"claude": ["C1"], "codex": ["X2"]},
         "reproduced": "yes", "evidence": "vitest: expected 180, received 190",
         "problem": "discount(200, 10) returns 190 instead of 180.",
+        "severity_reason": "Every order with a percentage coupon is overcharged.",
         "repro": "`npx vitest run src/cart.repro.test.ts`", "fix": "Multiply by (1 - percent / 100).",
         "suggestion": "  return total * (1 - percent / 100)",
     }  # fmt: skip
@@ -254,6 +256,47 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(draft.returncode, 0, draft.stderr)
         self.assertIn("⏳ pending", draft.stdout)
         self.assertNotIn("Draft PR comments", draft.stdout)
+
+    def test_each_severity_is_explained_and_so_is_a_change_from_the_reviewers_rating(self):
+        self.write("findings-claude.json", {"findings": [{"id": "C1", "severity": "medium"},
+                                                         {"id": "C2", "severity": "low"}]})  # fmt: skip
+        self.write("findings-codex.json", {"findings": [{"id": "X1", "severity": "low"},
+                                                        {"id": "X2", "severity": "Medium"}]})  # fmt: skip
+        review = self.full_review()  # F1 high (both rated medium), F2 medium (rated low), F3 refuted
+        review["findings"][0].pop("severity_reason")
+        self.write("review.json", review)
+        refused = self.render()
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("F1: `severity_reason` is empty: why high?", refused.stderr)
+        self.assertIn("F1: the reviewers rated it medium and the row says high: say why in "
+                      "`severity_change`", refused.stderr)  # fmt: skip
+        self.assertIn("F2: the reviewers rated it low and the row says medium", refused.stderr)
+        self.assertNotIn("F3", refused.stderr)  # refuted: its severity no longer matters
+
+        draft = self.render("--draft")  # the matrix shows the change before any reason exists
+        self.assertEqual(draft.returncode, 0, draft.stderr)
+        self.assertIn("| high ↑ |", draft.stdout)
+        self.assertIn("↑ / ↓: rated more / less severe than the reviewers did.", draft.stdout)
+
+        review["findings"][0].update(severity_reason="Every order with a percentage coupon is "
+                                     "overcharged.", severity_change="The repro overcharged every "
+                                     "coupon order, not only stacked coupons.")  # fmt: skip
+        review["findings"][1].update(severity="low", severity_reason="Off by one cent above 1000.")
+        self.write("review.json", review)
+        result = self.render()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = result.stdout
+        self.assertIn("| high ↑ |", report)
+        self.assertIn("| F2 | total rounds inside the loop | low |", report)  # agrees: no arrow
+        self.assertIn("- **Found by:** Claude (C1, rated medium), Codex (X2, rated medium)", report)
+        self.assertIn("- **Why high:** Every order with a percentage coupon is overcharged.", report)
+        self.assertIn("- **Raised from medium:** The repro overcharged every coupon order", report)
+        self.assertIn("- **Why low:** Off by one cent above 1000.", report)
+        self.assertEqual(report.count("Raised from"), 1)
+        self.assertIn("see the finding for why.", report)
+        posted = (self.run_dir / "comments.json").read_text()  # for the user only, never posted
+        self.assertNotIn("overcharged", posted)
+        self.assertNotIn("↑", posted)
 
     def test_renders_matrix_drafts_and_payload_then_lifts_the_guard(self):
         self.write("review.json", self.full_review())
@@ -401,6 +444,7 @@ class PrepareTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.extra_env = {}
         self.repo = os.path.realpath(self.tmp.name)
         subprocess.run(["git", "init", "-q", "-b", "main", self.repo], check=True)
         self.git("config", "user.email", "t@example.com")
@@ -416,7 +460,8 @@ class PrepareTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def prepare(self, *args):
-        env = {**os.environ, "ORCA_CLI_COMMAND": "/nonexistent/orca"}
+        env = {**os.environ, "ORCA_CLI_COMMAND": "/nonexistent/orca", "TR_VIEWER": "off",
+               **self.extra_env}  # fmt: skip
         result = subprocess.run([sys.executable, str(SCRIPTS / "prepare.py"), *args], cwd=self.repo,
                                 capture_output=True, text=True, env=env)  # fmt: skip
         return result.returncode, json.loads(result.stdout)
@@ -435,6 +480,87 @@ class PrepareTest(unittest.TestCase):
                                 capture_output=True, text=True).stdout  # fmt: skip
         self.assertEqual(status, "")  # the run directory ignores itself
         self.assertEqual([w["key"] for w in out["workers"]], ["claude", "codex"])
+
+    def test_the_viewer_app_is_told_about_a_new_run_and_nothing_else(self):
+        with tempfile.TemporaryDirectory() as outside:
+            log, viewer = Path(outside, "log"), Path(outside, "reven")
+            viewer.write_text(f'#!/bin/sh\necho "$@" > "{log}.part"; mv "{log}.part" "{log}"\n')
+            viewer.chmod(0o755)
+            self.extra_env = {"TR_VIEWER": str(viewer), "ORCA_AGENT_SESSION_ID": "chat-1"}
+            _, out = self.prepare("--base", "HEAD")
+            self.assertEqual(out["status"], "empty")
+            _, out = self.prepare("--base", "main")
+            self.assertTrue(out["viewer"])
+            context = json.loads(Path(out["run_dir"], "context.json").read_text())
+            self.assertEqual(context["orca_session"], "chat-1")
+            deadline = time.monotonic() + 10
+            while not log.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertEqual(log.read_text().strip(), f"started {out['run_dir']}")
+
+    def test_the_review_starts_without_the_viewer_app(self):
+        self.extra_env = {"TR_VIEWER": "/nonexistent/reven"}
+        code, out = self.prepare("--base", "main")
+        self.assertEqual((code, out["status"], out["viewer"]), (0, "ready", False))
+
+    def pull_request(self, tools, **fields):
+        """A `gh` that knows one pull request, 7, from feat/x to main."""
+        pr = {"number": 7, "title": "Change", "url": "https://github.com/o/r/pull/7", "body": "",
+              "author": {"login": "a"}, "baseRefName": "main", "headRefName": "feat/x",
+              "isCrossRepository": False, "isDraft": False, "state": "OPEN", **fields}  # fmt: skip
+        Path(tools, "pr.json").write_text(json.dumps(pr))
+        gh = Path(tools, "gh")
+        gh.write_text(f'#!/bin/sh\ncat "{tools}/pr.json"\n')
+        gh.chmod(0o755)
+        self.extra_env["PATH"] = f"{tools}{os.pathsep}{os.environ['PATH']}"
+
+    def commit(self, ref="HEAD"):
+        return subprocess.run(["git", "-C", self.repo, "rev-parse", ref], check=True,
+                              capture_output=True, text=True).stdout.strip()  # fmt: skip
+
+    def test_newer_commits_of_the_pr_are_taken_in_before_a_run_exists(self):
+        Path(self.repo, "a.txt").write_text("one\nTWO\nthree\nfour\n")
+        self.git("commit", "-qam", "newer")
+        newer = self.commit()
+        self.git("branch", "pushed")
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        runs = Path(self.repo, ".thorough-review")
+        with tempfile.TemporaryDirectory() as tools:
+            self.pull_request(tools, headRefOid=newer)
+            code, out = self.prepare("7")
+            self.assertEqual((code, out["status"]), (0, "behind"), out)
+            self.assertFalse(runs.exists(), "nothing for the viewer app to show")
+
+            _, out = self.prepare("7", "--local-head")
+            self.assertEqual((out["status"], out["diff"]["additions"]), ("ready", 2))
+            self.assertIn("behind", out["warnings"][0])
+
+            _, out = self.prepare("7")
+            subprocess.run(out["update"].split(), cwd=self.repo, check=True, capture_output=True)
+            _, out = self.prepare("7")
+            self.assertEqual((out["status"], out["head"], out["warnings"]), ("ready", newer, []))
+            self.assertEqual(out["diff"]["additions"], 3)
+
+    def test_uncommitted_edits_are_never_mixed_with_newer_commits(self):
+        self.git("commit", "-q", "--allow-empty", "-m", "newer")
+        newer = self.commit()
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        Path(self.repo, "a.txt").write_text("mine\n")
+        with tempfile.TemporaryDirectory() as tools:
+            self.pull_request(tools, headRefOid=newer)
+            _, out = self.prepare("7")
+        self.assertEqual(out["status"], "ready")
+        self.assertIn("behind", out["warnings"][0])
+
+    def test_a_review_continues_elsewhere_with_the_command_it_was_started_with(self):
+        with tempfile.TemporaryDirectory() as tools:
+            self.pull_request(tools, headRefOid="0" * 40, headRefName="other")
+            self.git("remote", "add", "origin", "https://github.com/o/r.git")
+            _, out = self.prepare("7")
+            self.assertEqual(out["status"], "missing")
+            self.assertIn("--prompt '/thorough-review 7'", out["handoff"][1])
+            _, out = self.prepare("7", "--command", "/reven")
+            self.assertIn("--prompt '/reven 7'", out["handoff"][1])
 
     def test_default_base_is_found_and_empty_diff_is_reported(self):
         code, out = self.prepare()

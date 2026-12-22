@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Phase 0 of /thorough-review: resolve what is under review and create the run directory.
 
-Usage: prepare.py [<pr-number> | #<n> | <pr-url>] [--base <ref>]
+Usage: prepare.py [<pr-number> | #<n> | <pr-url>] [--base <ref>] [--local-head] [--command <name>]
+
+--local-head reviews what is checked out, also when the PR has newer commits. --command is the
+slash command the user typed, for a review that continues in another workspace.
 
 Prints one JSON object. `status` is one of:
   ready      the change is checked out here; `run_dir` holds diff.patch, files.txt, context.json
   elsewhere  the PR is checked out in another Orca workspace; run `handoff` and stop
   missing    the PR is checked out nowhere; run `handoff` (fetch, then create a workspace) and stop
+  behind     the PR has newer commits; run `update`, then this script again
   empty      nothing differs from the base
   error      see `message`
 
@@ -18,9 +22,11 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import os
 import re
 import shlex
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -35,6 +41,7 @@ from common import (  # noqa: E402
     sh,
     write_json,
 )
+from viewer import show  # noqa: E402
 
 PR_FIELDS = (
     "number,title,url,body,author,baseRefName,baseRefOid,headRefName,headRefOid,"
@@ -118,14 +125,14 @@ def launch_flags(config, prompt):
     ]  # fmt: skip
 
 
-def handoff_elsewhere(config, number, path):
+def handoff_elsewhere(config, prompt, path):
     cli = orca_cli() or "orca"
     argv = [cli, "agent", "launch", "--worktree", f"path:{path}"]
-    argv += launch_flags(config, f"/thorough-review {number}") + ["--focus", "--json"]
+    argv += launch_flags(config, prompt) + ["--focus", "--json"]
     return [shlex.join(argv)]
 
 
-def handoff_missing(config, number, remote):
+def handoff_missing(config, prompt, number, remote):
     # `orca worktree create --pr` only links the PR to the workspace; it does not check the PR
     # out. So the head is fetched to a ref of its own (this also works for PRs from forks) and
     # the workspace starts from that ref.
@@ -134,7 +141,7 @@ def handoff_missing(config, number, remote):
     fetch = ["git", "fetch", remote, f"+refs/pull/{number}/head:{ref}"]
     create = [cli, "worktree", "create", "--name", f"pr-{number}-review"]
     create += ["--base-branch", f"{remote}/pr/{number}", "--pr", str(number), "--no-parent"]
-    create += launch_flags(config, f"/thorough-review {number}") + ["--activate", "--json"]
+    create += launch_flags(config, prompt) + ["--activate", "--json"]
     return [shlex.join(fetch), shlex.join(create)]
 
 
@@ -178,6 +185,8 @@ def main():
     parser = argparse.ArgumentParser(add_help=True)
     parser.add_argument("target", nargs="?")
     parser.add_argument("--base")
+    parser.add_argument("--local-head", action="store_true")
+    parser.add_argument("--command", default="/thorough-review")
     args = parser.parse_args()
 
     code, top, _ = sh(["git", "rev-parse", "--show-toplevel"])
@@ -233,7 +242,8 @@ def main():
                                f"{other.get('displayName') or other['path']!r}. Run `handoff`, "
                                "tell the user the review continues there, and stop.",
                     "workspace": {"path": other["path"], "name": other.get("displayName")},
-                    "handoff": handoff_elsewhere(config, pr["number"], other["path"]),
+                    "handoff": handoff_elsewhere(config, f"{args.command} {pr['number']}",
+                                                 other["path"]),
                 })  # fmt: skip
                 return
             if not remote:
@@ -243,14 +253,34 @@ def main():
                 "message": f"PR #{pr['number']} is not checked out in any Orca workspace. Run the "
                            "`handoff` commands in order (fetch the PR head, create its workspace "
                            "with the review agent), tell the user, and stop.",
-                "handoff": handoff_missing(config, pr["number"], remote),
+                "handoff": handoff_missing(config, f"{args.command} {pr['number']}", pr["number"],
+                                           remote),
             })  # fmt: skip
             return
 
+    porcelain = git_out(root, "status", "--porcelain") or ""
+    dirty = [line for line in porcelain.splitlines() if RUNS_DIRNAME not in line]
+
     if pr and head != pr["headRefOid"]:
+        pr_head = pr["headRefOid"]
+        if remote and git(root, "cat-file", "-e", f"{pr_head}^{{commit}}")[0] != 0:
+            git(root, "fetch", "--quiet", remote, f"refs/pull/{pr['number']}/head", timeout=90)
+        relation = head_relation(root, head, pr_head)
+        # Before the run directory exists: a run of the old commits would be thrown away at once,
+        # but the viewer app would already show and explain it.
+        if relation.startswith("behind") and not dirty and not args.local_head:
+            emit({
+                "status": "behind",
+                "message": f"PR #{pr['number']} has newer commits than this checkout "
+                           f"({head[:10]}, the PR is at {pr_head[:10]}). Run `update`, then run "
+                           "prepare.py again with the same arguments. If `update` fails, add "
+                           "--local-head to review what is checked out.",
+                "update": f"git merge --ff-only {pr_head}",
+            })  # fmt: skip
+            return
         warnings.append(
-            f"Local HEAD {head[:10]} is not the PR head {pr['headRefOid'][:10]}: "
-            f"{head_relation(root, head, pr['headRefOid'])}. Reviewing local HEAD."
+            f"Local HEAD {head[:10]} is not the PR head {pr_head[:10]}: "
+            f"{relation}. Reviewing local HEAD."
         )
 
     # --- base and merge base -----------------------------------------------------------------
@@ -267,7 +297,7 @@ def main():
         base = args.base or default_base(root, branch)
         if not base:
             fail("No pull request found for this branch and no default base branch. "
-                 "Pass one: /thorough-review --base <ref>")  # fmt: skip
+                 f"Pass one: {args.command} --base <ref>")  # fmt: skip
         candidates = [base]
 
     base_ref = merge_base = None
@@ -279,8 +309,6 @@ def main():
     if not merge_base:
         fail(f"Could not find a merge base with {', '.join(filter(None, candidates))}.")
 
-    porcelain = git_out(root, "status", "--porcelain") or ""
-    dirty = [line for line in porcelain.splitlines() if RUNS_DIRNAME not in line]
     # A PR review covers what is committed; a local review also covers uncommitted edits.
     diff_args = [merge_base, "HEAD"] if mode == "pr" else [merge_base]
     if dirty and mode == "pr":
@@ -299,11 +327,16 @@ def main():
         return
 
     # --- run directory -----------------------------------------------------------------------
-    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     slug = f"pr-{pr['number']}" if pr else "local-" + re.sub(r"[^A-Za-z0-9._-]+", "-", branch)[:40]
     runs = Path(root) / RUNS_DIRNAME
-    run_dir = runs / f"{slug}-{stamp}"
-    run_dir.mkdir(parents=True, exist_ok=False)
+    while True:
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        run_dir = runs / f"{slug}-{stamp}"
+        try:
+            run_dir.mkdir(parents=True, exist_ok=False)
+            break
+        except FileExistsError:  # started twice within a second
+            time.sleep(0.1)
     # Self-ignoring directory: nothing in it can show up in git status or be committed.
     (runs / ".gitignore").write_text("*\n")
     (runs / ACTIVE_MARKER).write_text(run_dir.name + "\n")
@@ -340,8 +373,11 @@ def main():
                  "patch_lines": patch.count("\n")},
         "workers": config["workers"],
         "warnings": warnings,
+        # The chat this review runs in, so the viewer app can show its state and lead back to it.
+        "orca_session": os.environ.get("ORCA_AGENT_SESSION_ID"),
     }  # fmt: skip
     write_json(run_dir / "context.json", context)
+    context["viewer"] = show(run_dir)
     emit({**context, "next": f"python3 {Path(__file__).parent / 'start_workers.py'} {run_dir}"})
 
 

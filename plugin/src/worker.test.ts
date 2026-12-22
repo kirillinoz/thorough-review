@@ -1,7 +1,7 @@
 // Runs src/worker.ts's activate(orca) with the orca object Orca passes, over a mock host.
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import * as main from './worker'
-import { launchCommand, reviewTarget } from './worker'
+import { launchCommand, OPEN_REVEN, reviewTarget } from './worker'
 
 const focused = {
   workspaceId: 'ws-1',
@@ -36,7 +36,7 @@ test('reads a PR number, a hash number or a PR URL, and nothing else', () => {
 
 test('the button starts the skill for the checked-out change on the default model', async () => {
   const mock = host()
-  const worker = await mountWorker(main, { host: mock, commands: ['review-pr'] })
+  const worker = await mountWorker(main, { host: mock, commands: ['review-pr', 'open-reven'] })
   const message = await worker.command('review-pr')
   assert.match(String(message), /starting in Cart totals \(claude-opus-5-5, xhigh\)/)
   assert.deepEqual(mock.callsOf('terminal.create'), [
@@ -83,4 +83,21 @@ test('starts nothing for an unreadable target, no workspace or a bad setting', a
     assert.deepEqual(mock.callsOf('terminal.create'), [])
     await worker.deactivate()
   }
+})
+
+test('the app is opened for the focused workspace, from the palette and the panel', async () => {
+  const mock = host()
+  const worker = await mountWorker(main, { host: mock, commands: ['review-pr', 'open-reven'] })
+  assert.match(String(await worker.command('open-reven')), /Opening Cart totals/)
+  assert.deepEqual(await worker.request('reviewer.open', {}), {
+    ok: true,
+    message: 'Opening Cart totals in Reven.'
+  })
+  const call = { workspaceId: 'ws-1', title: 'Open in Reven', command: OPEN_REVEN }
+  assert.deepEqual(mock.callsOf('terminal.create'), [call, call])
+  await worker.deactivate()
+
+  const nowhere = await mountWorker(main, { host: host({ 'workspace.readContext': null }) })
+  assert.equal((await nowhere.request('reviewer.open', {})).ok, false)
+  await nowhere.deactivate()
 })

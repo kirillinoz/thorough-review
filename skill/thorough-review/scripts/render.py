@@ -73,14 +73,15 @@ def _diff_path(raw):
 
 
 def parse_diff(text):
-    """{path: [hunk]}, a hunk being {'right': [new line numbers], 'added': {those added}}.
+    """{path: [hunk]}, a hunk being {'right': [new line numbers], 'added': {those added},
+    'left': [old line numbers]}.
 
     Line counts from each hunk header decide where a hunk ends, so a removed line that itself
     starts with "-- " (a SQL comment) is not mistaken for a file header.
     """
     files, hunks, hunk = {}, None, None
     old_path = None
-    old_left = new_left = new_line = 0
+    old_left = new_left = old_line = new_line = 0
     for raw in text.splitlines():
         if hunk is not None and (old_left > 0 or new_left > 0):
             if raw.startswith("\\"):
@@ -91,10 +92,14 @@ def parse_diff(text):
                 new_line += 1
                 new_left -= 1
             elif raw.startswith("-"):
+                hunk["left"].append(old_line)
+                old_line += 1
                 old_left -= 1
             else:
                 hunk["right"].append(new_line)
+                hunk["left"].append(old_line)
                 new_line += 1
+                old_line += 1
                 new_left -= 1
                 old_left -= 1
             continue
@@ -110,10 +115,11 @@ def parse_diff(text):
             match = HUNK.match(raw)
             if not match:
                 continue
+            old_line = int(match.group(1))
             old_left = int(match.group(2) or 1)
             new_line = int(match.group(3))
             new_left = int(match.group(4) or 1)
-            hunk = {"right": [], "added": set()}
+            hunk = {"right": [], "added": set(), "left": []}
             hunks.append(hunk)
     return files
 
@@ -151,17 +157,21 @@ def worker_findings(run_dir, workers, reviewers):
 
     `state` is "ok" (its findings are merged), "pending" (still running, or arrived and not yet
     merged) or "failed: <reason>". `ids` are the finding ids every row set must account for:
-    none while the reviewer is pending. `report` says what is on disk.
+    none while the reviewer is pending. `report` says what is on disk. `severity` maps each
+    finding id to the severity the reviewer gave it.
     """
     state = {}
     for worker in workers:
         key = worker["key"]
         declared = str(reviewers.get(key, "ok"))
         path = run_dir / f"findings-{key}.json"
-        on_disk, problem, report = set(), None, "not yet"
+        on_disk, severity, problem, report = set(), {}, None, "not yet"
         if path.exists():
             try:
-                on_disk = {str(f["id"]) for f in read_json(path).get("findings", [])}
+                entries = read_json(path).get("findings", [])
+                on_disk = {str(f["id"]) for f in entries}
+                severity = {str(f["id"]): str(f.get("severity") or "").strip().lower()
+                            for f in entries}  # fmt: skip
                 report = "arrived"
             except (ValueError, KeyError, TypeError, AttributeError) as error:
                 problem, report = f"findings-{key}.json is unreadable ({error})", "unreadable"
@@ -170,9 +180,36 @@ def worker_findings(run_dir, workers, reviewers):
         if declared == "pending":
             problem = None
         ids = set() if declared == "pending" else on_disk
-        state[key] = {"ids": ids, "on_disk": on_disk, "state": declared, "problem": problem,
-                      "report": report}  # fmt: skip
+        state[key] = {"ids": ids, "on_disk": on_disk, "severity": severity, "state": declared,
+                      "problem": problem, "report": report}  # fmt: skip
     return state
+
+
+def ratings(finding, workers, found):
+    """[(worker, its ids, the highest severity it gave them)] for the reviewers that reported it."""
+    out = []
+    for worker in workers:
+        ids = (finding.get("found_by") or {}).get(worker["key"]) or []
+        given = [found[worker["key"]]["severity"].get(i) for i in ids]
+        given = [s for s in given if s in SEVERITIES]
+        if ids:
+            out.append((worker, ids, min(given, key=SEVERITIES.index) if given else None))
+    return out
+
+
+def rated_severity(finding, workers, found):
+    """The highest severity any reviewer gave the row (None when no reviewer rated it): what the
+    row's own severity is compared with to tell whether it was raised or lowered."""
+    given = [s for _, _, s in ratings(finding, workers, found) if s]
+    return min(given, key=SEVERITIES.index) if given else None
+
+
+def severity_shift(finding, workers, found):
+    """"↑" when the row is more severe than its reviewers rated it, "↓" when less, else ""."""
+    rated, own = rated_severity(finding, workers, found), finding.get("severity")
+    if not rated or own not in SEVERITIES or own == rated:
+        return ""
+    return "↑" if SEVERITIES.index(own) < SEVERITIES.index(rated) else "↓"
 
 
 def validate(review, workers, found, draft):
@@ -232,6 +269,26 @@ def validate(review, workers, found, draft):
                 f"{worker['label']} findings not in the matrix: {', '.join(missing)}. Every worker "
                 "finding belongs to exactly one row (a refuted one keeps its row)."
             )
+    return errors
+
+
+def severity_errors(review, workers, found):
+    """The final report explains each severity: why this level, and why it differs from the
+    reviewers' rating when it does. For the user deciding what to post; never posted, so post.py
+    does not ask for it."""
+    errors = []
+    for finding in review["findings"]:
+        if finding.get("reproduced") == "refuted" or finding.get("severity") not in SEVERITIES:
+            continue
+        fid = finding.get("id")
+        if not str(finding.get("severity_reason") or "").strip():
+            errors.append(f"{fid}: `severity_reason` is empty: why {finding['severity']}? Who hits "
+                          "it, how often, and what breaks")  # fmt: skip
+        rated = rated_severity(finding, workers, found)
+        if rated and rated != finding["severity"] and \
+                not str(finding.get("severity_change") or "").strip():  # fmt: skip
+            errors.append(f"{fid}: the reviewers rated it {rated} and the row says "
+                          f"{finding['severity']}: say why in `severity_change`")  # fmt: skip
     return errors
 
 
@@ -332,7 +389,9 @@ def matrix_table(findings, workers, found):
     head += [f"{w['label']} analysis" for w in workers] + ["Reproduced"]
     rows = ["| " + " | ".join(head) + " |", "|" + "|".join(["---"] * len(head)) + "|"]
     for finding in findings:
-        row = [finding["id"], cell(finding["title"]), finding["severity"], location(finding)]
+        shift = severity_shift(finding, workers, found)
+        severity = f"{finding['severity']} {shift}" if shift else finding["severity"]
+        row = [finding["id"], cell(finding["title"]), severity, location(finding)]
         row += [analysis_cell(finding, w["key"], found) for w in workers]
         row.append(VERDICTS[finding.get("reproduced", "pending")])
         rows.append("| " + " | ".join(row) + " |")
@@ -447,16 +506,17 @@ def run_marker(context, review, posting):
             "head": context["head"], "reviewers": reviewers, "rows": rows}  # fmt: skip
 
 
-def review_payload(context, review, findings, files):
+def review_payload(context, review, findings, files, bodies=None):
     """The GitHub review for these findings: (payload, [(finding, anchor, visible body)]).
 
     The bodies in the payload are the visible ones plus a hidden statistics marker each.
+    `bodies` replaces the visible text of some findings, by id.
     """
     inline, general, entries = [], [], []
     for finding in findings:
         anchor = resolve_anchor(files, finding.get("file"), finding.get("line"),
                                 finding.get("end_line"))  # fmt: skip
-        body = comment_body(finding, anchor)
+        body = (bodies or {}).get(finding["id"]) or comment_body(finding, anchor)
         entries.append((finding, anchor, body))
         posted = body + "\n\n" + hidden("finding", finding_marker(finding, context))
         if anchor["kind"] == "general":
@@ -467,7 +527,7 @@ def review_payload(context, review, findings, files):
             comment["start_line"] = anchor["start_line"]
             comment["start_side"] = "RIGHT"
         inline.append(comment)
-    summary = [public_summary(findings, context, bool(inline))]
+    summary = [public_summary(findings, context, bool(inline))] if findings else []
     for body in general:
         summary += ["---", body]
     summary.append(hidden("run", run_marker(context, review, {f["id"] for f in findings})))
@@ -527,6 +587,9 @@ def build(run_dir, context, review, found, draft):
     out += ["", "## Matrix", ""]
     if findings:
         out += [matrix_table(findings, workers, found), "", totals_line(findings, workers)]
+        if any(severity_shift(f, workers, found) for f in findings):
+            out += ["", "↑ / ↓: rated more / less severe than the reviewers did" +
+                    ("." if draft else ", see the finding for why.")]  # fmt: skip
     else:
         out.append("No findings: neither reviewer reported a bug.")
     payload = None
@@ -538,9 +601,16 @@ def build(run_dir, context, review, found, draft):
         verdict = VERDICTS[finding["reproduced"]]
         out += ["", f"### {finding['id']} · {finding['title'].strip()} ({finding['severity']})", ""]
         out.append(f"- **Location:** {location(finding)}")
-        sources = [f"{w['label']} ({', '.join(finding['found_by'][w['key']])})" for w in workers
-                   if (finding.get("found_by") or {}).get(w["key"])]  # fmt: skip
+        sources = [f"{w['label']} ({', '.join(ids)}, rated {rated or 'without a severity'})"
+                   for w, ids, rated in ratings(finding, workers, found)]  # fmt: skip
         out.append(f"- **Found by:** {', '.join(sources) or 'main agent, during reproduction'}")
+        if str(finding.get("severity_reason") or "").strip():
+            out.append(f"- **Why {finding['severity']}:** {finding['severity_reason'].strip()}")
+        shift = severity_shift(finding, workers, found)
+        if shift and str(finding.get("severity_change") or "").strip():
+            word = "Raised" if shift == "↑" else "Lowered"
+            rated = rated_severity(finding, workers, found)
+            out.append(f"- **{word} from {rated}:** {finding['severity_change'].strip()}")
         helper = f" (repro worker {finding['reproduced_by']})" if finding.get("reproduced_by") else ""
         out.append(f"- **Reproduced:** {verdict}{helper} — {finding['evidence'].strip()}")
         out.append(f"- **Problem:** {finding['problem'].strip()}")
@@ -684,6 +754,8 @@ def main():
 
     found = worker_findings(run_dir, context["workers"], review.get("reviewers") or {})
     errors = validate(review, context["workers"], found, args.draft)
+    if not errors and not args.draft:
+        errors = severity_errors(review, context["workers"], found)
     if errors:
         print("review.json is not ready:\n- " + "\n- ".join(errors), file=sys.stderr)
         sys.exit(1)

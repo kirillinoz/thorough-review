@@ -166,6 +166,75 @@ class PostTest(unittest.TestCase):
         self.assertEqual(self.gh_calls(), [])
         self.assertNotIn("posted", self.rows()["F1"])
 
+    def draft(self, *findings, comments=(), **over):
+        """A draft file as the viewer app writes it."""
+        path = self.run_dir / "viewer.json"
+        path.write_text(json.dumps({"event": "COMMENT", "summary": "", "findings": list(findings),
+                                    "comments": list(comments), **over}))  # fmt: skip
+        return str(path)
+
+    def test_a_draft_posts_reworded_findings_and_own_comments_in_one_review(self):
+        draft = self.draft(
+            {"id": "F1", "body": "Shorter, in my own words."}, {"id": "F2", "body": None},
+            comments=[
+                {"id": 1, "path": "src/cart.ts", "side": "RIGHT", "start_line": 12, "line": 14,
+                 "body": "Why round here?"},
+                {"id": 2, "path": "src/gone.ts", "side": "LEFT", "start_line": 2, "line": 2,
+                 "body": "Still imported?"},
+                {"id": 3, "body": "Please add a changelog entry."},
+            ],
+            summary="Thanks, close to done.", event="REQUEST_CHANGES",
+        )  # fmt: skip
+        shown = json.loads(self.post("--draft", draft, "--dry-run").stdout)
+        self.assertEqual((shown["status"], shown["event"]), ("preview", "REQUEST_CHANGES"))
+        self.assertEqual([c["source"] for c in shown["comments"]], ["F1", "F2", 1, 2])
+        self.assertTrue(shown["bodies"]["F2"].startswith("**bug-2**"))
+        self.assertEqual(self.gh_calls(), [])
+
+        out = json.loads(self.post("--draft", draft).stdout)
+        self.assertEqual((out["status"], out["posted"]), ("posted", ["F1", "F2"]))
+        payload = self.posted_payload()
+        self.assertEqual(payload["event"], "REQUEST_CHANGES")
+        self.assertTrue(payload["body"].startswith(
+            "Thanks, close to done.\n\nPlease add a changelog entry.\n\n**Review:** 2 issues"))
+        first, second, own, removed = payload["comments"]
+        self.assertTrue(first["body"].startswith("Shorter, in my own words.\n\n<!-- "))
+        self.assertTrue(second["body"].startswith("**bug-2**"))
+        self.assertEqual(own, {"path": "src/cart.ts", "side": "RIGHT", "start_side": "RIGHT",
+                               "start_line": 12, "line": 14, "body": "Why round here?"})
+        self.assertEqual(removed, {"path": "src/gone.ts", "side": "LEFT", "line": 2,
+                                   "body": "Still imported?"})
+        # What the preview showed is what went out.
+        self.assertEqual([c["body"] for c in shown["comments"]],
+                         [re.sub(r"\n*<!--.*?-->", "", c["body"], flags=re.S)
+                          for c in payload["comments"]])  # fmt: skip
+        self.assertIn("posted", self.rows()["F1"])
+
+    def test_own_comments_can_be_posted_without_any_finding(self):
+        (self.run_dir / "review.json").unlink()
+        comment = {"id": 1, "path": "src/cart.ts", "side": "LEFT", "start_line": 41, "line": 41,
+                   "body": "Keep this."}  # fmt: skip
+        out = json.loads(self.post("--draft", self.draft(comments=[comment])).stdout)
+        self.assertEqual((out["status"], out["posted"]), ("posted", []))
+        payload = self.posted_payload()
+        self.assertNotIn("**Review:**", payload["body"])
+        self.assertEqual(payload["comments"][0]["side"], "LEFT")
+        self.assertFalse((self.run_dir / "review.json").exists())
+
+    def test_a_draft_that_cannot_be_posted_as_it_is_says_why(self):
+        off = {"id": 1, "path": "src/cart.ts", "side": "RIGHT", "start_line": 14, "line": 43,
+               "body": "Spans two hunks."}  # fmt: skip
+        result = self.post("--draft", self.draft(comments=[off]))
+        self.assertEqual(json.loads(result.stdout)["problems"],
+                         ["The comment on src/cart.ts:14-43 is not on lines of the diff."])
+        self.assertIn("F9 was refuted", self.post("--draft", self.draft({"id": "F9"})).stdout)
+        nothing = json.loads(self.post("--draft", self.draft()).stdout)
+        self.assertEqual(nothing["status"], "nothing")
+        mention = self.draft({"id": "F2", "body": "Same as F1."})
+        notes = json.loads(self.post("--draft", mention, "--dry-run").stdout)["notes"]
+        self.assertIn("the text of F2 mentions F1", notes[0])
+        self.assertEqual(self.gh_calls(), [])
+
     def test_refused_requests_post_nothing(self):
         cases = [
             (("F9",), "F9 was refuted, so it is not a bug: src/cart.ts:40 guards it"),
