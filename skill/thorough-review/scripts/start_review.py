@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Starts a review with the coordinator from config.json, in the Orca workspace it is called from.
 
-Usage: start_review.py [<pr-number> | <pr-url>] [--base <ref>] [--dry-run]
+Usage: start_review.py [<pr-number> | <pr-url>] [--base <ref>] [--known <file>] [--dry-run]
 
 In Claude Code `/thorough-review` does the same. Codex and Antigravity have no such command: they
 are told to read SKILL.md instead. --dry-run starts nothing and only prints what would be started;
@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -43,11 +44,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("target", nargs="?", help="a pull request's number or address")
     parser.add_argument("--base", help="review this workspace against that branch or commit")
+    parser.add_argument("--known", help="a file with what earlier reviews of this change found")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     for text in filter(None, (args.target, args.base)):
         if not PLAIN.match(text):
             fail(f"{text!r} is not a pull request or the name of a branch or commit.")
+    if args.known and not (Path(args.known).is_file() and args.known.isprintable()):
+        fail(f"{args.known!r} is not a file.")
     try:
         config = load_config()
     except ValueError as error:
@@ -64,7 +68,10 @@ def main():
             fail(f"{name} does not have the local-only guard yet, and it would run the reviewed "
                  f"code. Add it with: python3 {SKILL_DIR}/scripts/guard_hook.py add {agent}")  # fmt: skip
 
-    arguments = " ".join(filter(None, (args.target, f"--base {args.base}" if args.base else "")))
+    arguments = [args.target] if args.target else []
+    arguments += ["--base", args.base] if args.base else []
+    arguments += ["--known", shlex.quote(str(Path(args.known).resolve()))] if args.known else []
+    arguments = " ".join(arguments)
     prompt = start_prompt(agent, "/thorough-review", arguments)
     answer = {"agent": agent, "model": main_agent["model"], "effort": main_agent["effort"],
               "prompt": prompt}  # fmt: skip

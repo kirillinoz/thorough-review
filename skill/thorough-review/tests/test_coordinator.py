@@ -143,6 +143,14 @@ class StartReviewTest(Home):
         self.assertNotIn("$", prompt, "a shell must not fill anything in")
         self.assertIn("ARGUMENTS is empty", self.script("start_review.py", "--dry-run")["prompt"])
 
+    def test_the_list_of_what_is_known_is_passed_on(self):
+        known = self.skill / "what is known.md"
+        known.write_text("- **F1**")
+        prompt = self.script("start_review.py", "7", "--known", str(known), "--dry-run")["prompt"]
+        self.assertEqual(prompt, f"/thorough-review 7 --known '{known.resolve()}'")
+        answer = self.script("start_review.py", "7", "--known", str(self.skill / "nowhere.md"))
+        self.assertEqual(answer["status"], "error")
+
     def test_what_orca_refuses_is_passed_on(self):
         self.env["STUB_ANSWER"] = '{"ok": false, "error": {"message": "no such model"}}'
         answer = self.script("start_review.py")

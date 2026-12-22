@@ -87,10 +87,16 @@ orca plugin uninstall local.thorough-review   # if you installed the plugin
 | The PR checked out in this workspace | `/thorough-review`, or press **Review PR** in the status bar |
 | A PR by number or URL | `/thorough-review 1234`, or type it in the **Thorough Review** panel |
 | A branch that has no PR yet | `/thorough-review --base main` |
+| The same change once more, to find what is missing | `/thorough-review 1234 --known <file>` |
 
 A PR that is checked out in another workspace is reviewed there: the agent starts a review agent
 in that workspace and stops. A PR that isn't checked out anywhere first gets a new workspace,
 created from the PR head.
+
+`--known` names a text file with what is known about the change: findings of the first review and
+comments, in any form. Each reviewer first looks without it, then reads it, leaves out what it has
+and goes on where it has nothing. [Reven](https://github.com/kirillinoz/reven) writes that file for
+you. Without the option the reviewers know nothing of an earlier review.
 
 The button always starts Claude, on the model and effort set in Settings → Plugins → Thorough
 Review. A typed prompt runs in whichever chat you type it into, so start that chat on Opus 5.5
@@ -209,7 +215,8 @@ API or a quote reply, which is why they never hold the text of findings you chos
 ## Configuration
 
 - `skill/thorough-review/config.json` sets the reviewers under `workers`. Add, remove or change
-  them there; each needs its own `key` and `id_prefix`. A model that carries its effort in its
+  them there; each needs its own `key` and `id_prefix`. The same agent can be there twice, for two
+  views that do not know of each other. A model that carries its effort in its
   id takes `"effort": null`, because Orca refuses a separate effort for it. `main` in the same
   file is the agent that a handoff and `start_review.py` start: `claude`, `codex` or
   `antigravity`. Run `./install.sh` again after editing, or edit the installed copy
@@ -229,6 +236,7 @@ API or a quote reply, which is why they never hold the text of findings you chos
 skill/thorough-review/
   SKILL.md                    the main agent's instructions, phase by phase
   worker-spec.md              the task every analysis worker gets
+  known-spec.md               what they are told when the change was reviewed before
   repro-spec.md               the task a repro worker gets (its rows and setup notes)
   config.json                 models, efforts, repro-worker settings
   scripts/start_review.py     starts a review with the main agent from config.json

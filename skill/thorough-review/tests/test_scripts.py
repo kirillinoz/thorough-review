@@ -18,6 +18,7 @@ sys.path.insert(0, str(SCRIPTS))
 import common  # noqa: E402
 import guard_local_only as guard  # noqa: E402
 import render  # noqa: E402
+import start_workers  # noqa: E402
 
 DIFF = """\
 diff --git a/src/cart.ts b/src/cart.ts
@@ -617,6 +618,38 @@ class PrepareTest(unittest.TestCase):
             self.assertIn("--prompt '/thorough-review 7'", out["handoff"][1])
             _, out = self.prepare("7", "--command", "/reven")
             self.assertIn("--prompt '/reven 7'", out["handoff"][1])
+            known = Path(self.repo) / "known.md"
+            known.write_text("- **F1**")
+            _, out = self.prepare("7", "--known", str(known))
+            self.assertIn(f"--prompt '/thorough-review 7 --known {known.resolve()}'", out["handoff"][1])
+
+    def test_what_is_known_goes_into_the_run_and_along_with_a_handoff(self):
+        known = Path(self.repo) / "list of known.md"
+        known.write_text("- **F1**: rounds twice")
+        _, out = self.prepare("--base", "main", "--known", str(known))
+        self.assertEqual(out["known"], str(Path(out["run_dir"]) / "known.md"))
+        self.assertEqual(Path(out["known"]).read_text(), "- **F1**: rounds twice")
+        _, out = self.prepare("--base", "main")
+        self.assertIsNone(out["known"])
+
+        code, out = self.prepare("--base", "main", "--known", str(Path(self.repo) / "nowhere.md"))
+        self.assertEqual((code, out["status"]), (1, "error"))
+        self.assertIn("can't be read", out["message"])
+
+    def test_only_a_later_review_is_told_what_is_known(self):
+        template = (SCRIPTS.parent / "worker-spec.md").read_text()
+        worker = {"key": "claude-2", "label": "Claude 2", "id_prefix": "L", "model": "m"}
+        _, context = self.prepare("--base", "main")
+        run_dir = Path(context["run_dir"])
+        first = start_workers.build_spec(template, context, worker, run_dir)
+        later = start_workers.build_spec(template, {**context, "known": "/run/known.md"}, worker, run_dir)
+        self.assertNotIn("known", first)
+        self.assertIn("lists what was found then", later)
+        self.assertIn("`/run/known.md`", later)
+        for spec in (first, later):
+            self.assertNotIn("{{", spec)
+            self.assertNotIn("\n\n\n", spec)
+            self.assertIn("Read nothing in it but the files named here", spec)
 
     def test_default_base_is_found_and_empty_diff_is_reported(self):
         code, out = self.prepare()

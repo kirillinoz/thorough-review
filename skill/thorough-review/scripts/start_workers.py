@@ -22,6 +22,14 @@ from common import SKILL_DIR, effort_flags, emit, orca_cli, read_json  # noqa: E
 START_TIMEOUT_S = 300
 
 
+def known_section(context):
+    """What the reviewers are told about earlier reviews: nothing, unless prepare.py got --known."""
+    if not context.get("known"):
+        return ""
+    text = (SKILL_DIR / "known-spec.md").read_text()
+    return text.replace("{{KNOWN_FILE}}", context["known"]).strip() + "\n\n"
+
+
 def build_spec(template, context, worker, run_dir):
     pr = context.get("pr")
     if pr:
@@ -46,7 +54,7 @@ def build_spec(template, context, worker, run_dir):
         "REVIEWER_KEY": worker["key"],
         "MODEL": worker["model"],
     }
-    spec = template
+    spec = template.replace("{{KNOWN}}\n\n", known_section(context))
     for key, value in values.items():
         spec = spec.replace("{{" + key + "}}", value)
     return spec

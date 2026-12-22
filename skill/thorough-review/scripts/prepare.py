@@ -122,22 +122,22 @@ def head_relation(root, head, pr_head):
     return "diverged"
 
 
-def launch_flags(config, command, number):
+def launch_flags(config, command, arguments):
     main = config["main"]
     return [
         "--agent", main["agent"], "--model", main["model"], *effort_flags(main),
-        "--prompt", start_prompt(main["agent"], command, str(number)),
+        "--prompt", start_prompt(main["agent"], command, arguments),
     ]  # fmt: skip
 
 
-def handoff_elsewhere(config, command, number, path):
+def handoff_elsewhere(config, command, arguments, path):
     cli = orca_cli() or "orca"
     argv = [cli, "agent", "launch", "--worktree", f"path:{path}"]
-    argv += launch_flags(config, command, number) + ["--focus", "--json"]
+    argv += launch_flags(config, command, arguments) + ["--focus", "--json"]
     return [shlex.join(argv)]
 
 
-def handoff_missing(config, command, number, remote):
+def handoff_missing(config, command, arguments, number, remote):
     # `orca worktree create --pr` only links the PR to the workspace; it does not check the PR
     # out. So the head is fetched to a ref of its own (this also works for PRs from forks) and
     # the workspace starts from that ref.
@@ -146,7 +146,7 @@ def handoff_missing(config, command, number, remote):
     fetch = ["git", "fetch", remote, f"+refs/pull/{number}/head:{ref}"]
     create = [cli, "worktree", "create", "--name", f"pr-{number}-review"]
     create += ["--base-branch", f"{remote}/pr/{number}", "--pr", str(number), "--no-parent"]
-    create += launch_flags(config, command, number) + ["--activate", "--json"]
+    create += launch_flags(config, command, arguments) + ["--activate", "--json"]
     return [shlex.join(fetch), shlex.join(create)]
 
 
@@ -192,6 +192,7 @@ def main():
     parser.add_argument("--base")
     parser.add_argument("--local-head", action="store_true")
     parser.add_argument("--command", default="/thorough-review")
+    parser.add_argument("--known", help="a file with what earlier reviews of this change found")
     args = parser.parse_args()
 
     code, top, _ = sh(["git", "rev-parse", "--show-toplevel"])
@@ -206,6 +207,13 @@ def main():
     branch = git_out(root, "rev-parse", "--abbrev-ref", "HEAD") or "HEAD"
     if not head:
         fail("This repository has no commits yet.")
+
+    known = None
+    if args.known:
+        try:
+            known = Path(args.known).read_text()
+        except (OSError, UnicodeDecodeError) as error:
+            fail(f"What is known about the change can't be read: {error}")
 
     config = load_config()
     number, url_repo = parse_target(args.target)
@@ -243,6 +251,10 @@ def main():
             or (branch == pr["headRefName"] and not pr.get("isCrossRepository"))
         )
         if not here:
+            arguments = [str(pr["number"])]
+            if args.known:
+                arguments += ["--known", str(Path(args.known).resolve())]
+            arguments = shlex.join(arguments)
             other = find_other_workspace(root, current.get("repoId"), pr, root)
             if other:
                 emit({
@@ -251,7 +263,7 @@ def main():
                                f"{other.get('displayName') or other['path']!r}. Run `handoff`, "
                                "tell the user the review continues there, and stop.",
                     "workspace": {"path": other["path"], "name": other.get("displayName")},
-                    "handoff": handoff_elsewhere(config, args.command, pr["number"],
+                    "handoff": handoff_elsewhere(config, args.command, arguments,
                                                  other["path"]),
                 })  # fmt: skip
                 return
@@ -262,7 +274,8 @@ def main():
                 "message": f"PR #{pr['number']} is not checked out in any Orca workspace. Run the "
                            "`handoff` commands in order (fetch the PR head, create its workspace "
                            "with the review agent), tell the user, and stop.",
-                "handoff": handoff_missing(config, args.command, pr["number"], remote),
+                "handoff": handoff_missing(config, args.command, arguments, pr["number"],
+                                           remote),
             })  # fmt: skip
             return
 
@@ -361,6 +374,11 @@ def main():
             f"{pr.get('body') or '(no description)'}\n"
         )
 
+    known_file = run_dir / "known.md"
+    if known is not None:
+        # A copy: the reviewers find everything in one place, also when the earlier run is removed.
+        known_file.write_text(known)
+
     diff_cmd = "git diff -M " + " ".join(diff_args)
     context = {
         "status": "ready",
@@ -380,6 +398,7 @@ def main():
         "diff": {"files": files, "additions": additions, "deletions": deletions,
                  "patch_lines": patch.count("\n")},
         "workers": config["workers"],
+        "known": str(known_file) if known is not None else None,
         "warnings": warnings,
         # The chat this review runs in, so the viewer app can show its state and lead back to it.
         "orca_session": os.environ.get("ORCA_AGENT_SESSION_ID"),
