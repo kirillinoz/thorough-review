@@ -20,8 +20,8 @@ Antigravity can [run the review](#another-main-agent-than-claude) instead of Cla
 
 1. **Start** with `/thorough-review [PR number or URL]` in a Claude chat in Orca, or press
    **Review PR**.
-2. The **main agent** (Claude Opus 5.5, xhigh) gives the same task to two reviewers: a **Claude
-   worker** (Opus 5.5, xhigh) and a **Codex worker** (GPT-6.2-Sol, xhigh). Each reads the code
+2. The **main agent** (Claude Opus 5.6, xhigh) gives the same task to two reviewers: a **Claude
+   worker** (Opus 5.6, xhigh) and a **Codex worker** (GPT-6.2-Sol, xhigh). Each reads the code
    and looks for bugs without seeing the other's work. You can add more reviewers in
    `config.json`.
 3. The main agent **merges** the reports. Findings with the same root cause become one row, and
@@ -42,7 +42,7 @@ Antigravity can [run the review](#another-main-agent-than-claude) instead of Cla
 ## Requirements
 
 - [Orca](https://github.com/stablyai/orca) 1.4.248 or newer, with the `claude` (Claude Code) and
-  `codex` agents signed in. The default models are `claude-opus-5-5` and `gpt-6.2-sol`. If your
+  `codex` agents signed in. The default models are `claude-opus-5-6` and `gpt-6.2-sol`. If your
   plans don't include them, change them under [Configuration](#configuration).
 - The [GitHub CLI](https://cli.github.com) (`gh`), signed in, for reviewing and commenting on
   pull requests.
@@ -99,7 +99,7 @@ and goes on where it has nothing. [Reven](https://github.com/kirillinoz/reven) w
 you. Without the option the reviewers know nothing of an earlier review.
 
 The button always starts Claude, on the model and effort set in Settings → Plugins → Thorough
-Review. A typed prompt runs in whichever chat you type it into, so start that chat on Opus 5.5
+Review. A typed prompt runs in whichever chat you type it into, so start that chat on Opus 5.6
 xhigh if you want the same setup.
 
 ### Another main agent than Claude

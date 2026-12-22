@@ -7,7 +7,7 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { RevenOpened, ReviewStart } from './protocol'
 
-const DEFAULT_MODEL = 'claude-opus-5-5'
+const DEFAULT_MODEL = 'claude-opus-5-6'
 const DEFAULT_EFFORT = 'xhigh'
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 // Everything interpolated into the shell command is checked against one of these first.

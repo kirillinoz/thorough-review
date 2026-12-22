@@ -26,11 +26,11 @@ const busy = atom(false)
 const result = atom<ReviewStart | null>(null)
 /** Why the app did not open. */
 const problem = atom('')
-const reviewer = atom('claude-opus-5-5 · xhigh')
+const reviewer = atom('claude-opus-5-6 · xhigh')
 
 async function loadReviewer(): Promise<void> {
   const [model, effort] = await Promise.all([settings.get('model'), settings.get('effort')])
-  set(reviewer, `${model ?? 'claude-opus-5-5'} · ${effort ?? 'xhigh'}`)
+  set(reviewer, `${model ?? 'claude-opus-5-6'} · ${effort ?? 'xhigh'}`)
 }
 
 async function start(): Promise<void> {

@@ -38,13 +38,13 @@ test('the button starts the skill for the checked-out change on the default mode
   const mock = host()
   const worker = await mountWorker(main, { host: mock, commands: ['review-pr', 'open-reven'] })
   const message = await worker.command('review-pr')
-  assert.match(String(message), /starting in Cart totals \(claude-opus-5-5, xhigh\)/)
+  assert.match(String(message), /starting in Cart totals \(claude-opus-5-6, xhigh\)/)
   assert.deepEqual(mock.callsOf('terminal.create'), [
     {
       workspaceId: 'ws-1',
       title: 'Review PR',
       command:
-        `"\${ORCA_CLI_COMMAND:-orca}" agent launch --agent claude --model 'claude-opus-5-5' ` +
+        `"\${ORCA_CLI_COMMAND:-orca}" agent launch --agent claude --model 'claude-opus-5-6' ` +
         `--effort 'xhigh' --prompt '/thorough-review' --focus && exit`
     }
   ])

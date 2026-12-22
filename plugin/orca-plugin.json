@@ -47,7 +47,7 @@
         "title": "Main reviewer model",
         "description": "Claude model id for the agent that merges the findings and reproduces them. The two analysis workers are set in the skill's config.json.",
         "type": "string",
-        "default": "claude-opus-5-5",
+        "default": "claude-opus-5-6",
         "maxLength": 80
       },
       {

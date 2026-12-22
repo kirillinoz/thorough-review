@@ -10,7 +10,7 @@ The button for the `/thorough-review` skill. It adds:
   desktop app.
 
 The first two start a Claude agent in the focused workspace with the prompt `/thorough-review [PR]`, on
-the model and effort set under Settings → Plugins → Thorough Review (default `claude-opus-5-5`,
+the model and effort set under Settings → Plugins → Thorough Review (default `claude-opus-5-6`,
 `xhigh`). Everything else is the skill's work; see the repository README.
 
 The plugin opens a short-lived terminal that runs `orca agent launch`, because the plugin host's

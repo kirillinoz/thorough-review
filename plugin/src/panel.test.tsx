@@ -13,7 +13,7 @@ test('shows the workspace and starts a review of the typed PR', async () => {
         asked.push(input)
         return {
           ok: true,
-          message: 'Review of PR 812 is starting in Cart totals (claude-opus-5-5, xhigh).',
+          message: 'Review of PR 812 is starting in Cart totals (claude-opus-5-6, xhigh).',
           workspace: 'Cart totals',
           target: '812'
         }
@@ -24,7 +24,7 @@ test('shows the workspace and starts a review of the typed PR', async () => {
   assert.deepEqual(view.find({ type: 'KeyValue' })?.props.items, [
     { label: 'Workspace', value: 'Cart totals' },
     { label: 'Branch', value: 'feat/cart', code: true },
-    { label: 'Main reviewer', value: 'claude-opus-5-5 · xhigh' }
+    { label: 'Main reviewer', value: 'claude-opus-5-6 · xhigh' }
   ])
 
   await view.type({ label: 'PR number or URL' }, '812')
