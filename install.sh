@@ -2,6 +2,7 @@
 # Installs (or updates) the /thorough-review skills for Claude Code on this machine:
 #   thorough-review         the main reviewer (/thorough-review)
 #   thorough-review-repro   loaded by parallel reproduction workers; carries the local-only guard
+# Codex and Antigravity use the same copies when one of them is the main agent (see the README).
 # The Orca plugin is installed separately, because Orca asks you to approve its access:
 #   orca plugin install "$(pwd)/plugin"
 set -euo pipefail

@@ -5,7 +5,8 @@ look for bugs independently, every finding is reproduced on your machine, and yo
 who-found-what matrix plus PR comments ready to post.
 
 It runs on the Claude Code and Codex accounts that Orca is already signed in to. It is a Claude
-Code skill (the review itself) plus an optional Orca plugin (a **Review PR** button).
+Code skill (the review itself) plus an optional Orca plugin (a **Review PR** button). Codex or
+Antigravity can [run the review](#another-main-agent-than-claude) instead of Claude.
 
 ```text
 | ID | Finding                               | Severity | Location         | Claude analysis | Codex analysis | Reproduced |
@@ -91,9 +92,36 @@ A PR that is checked out in another workspace is reviewed there: the agent start
 in that workspace and stops. A PR that isn't checked out anywhere first gets a new workspace,
 created from the PR head.
 
-The button starts the main agent on the model and effort set in Settings → Plugins → Thorough
+The button always starts Claude, on the model and effort set in Settings → Plugins → Thorough
 Review. A typed prompt runs in whichever chat you type it into, so start that chat on Opus 5.5
 xhigh if you want the same setup.
+
+### Another main agent than Claude
+
+The main agent and the repro workers run the code under review, so they need the local-only guard.
+Claude Code gets it from the skill. Codex and Antigravity need it in their own settings:
+
+```sh
+python3 ~/.claude/skills/thorough-review/scripts/guard_hook.py add codex        # or antigravity
+```
+
+This adds one `PreToolUse` hook to `~/.codex/hooks.json` or `~/.gemini/config/hooks.json`. Outside
+a review it does nothing. **Codex skips a new hook without saying so until you trust it**: start
+`codex` once, type `/hooks` and trust the one that runs `guard_local_only.py`. `status` in place of
+`add` says whether the hook is there, `remove` takes it out again.
+
+Then set `agent`, `model` and `effort` of `main` in `config.json`, and of `repro_workers` when they
+should not be Claude either, and start the review in an Orca workspace:
+
+```sh
+python3 ~/.claude/skills/thorough-review/scripts/start_review.py 1234   # or --base main
+```
+
+A review never runs without the guard. The guard leaves a mark each time it sees a review start,
+and `prepare.py` stops when that mark is missing, for Claude as well. OpenCode can review, but not
+be the main agent yet, because the guard has no hook for it.
+
+The guard has been tried in both agents, but no whole review has been run with them yet.
 
 ### Posting
 
@@ -128,13 +156,12 @@ from starting it. Without the app nothing changes.
 - A `PreToolUse` hook (`scripts/guard_local_only.py`) refuses shell commands that reach beyond
   the machine while a review runs: `git push`, `gh` writes, deploy and cloud CLIs, `ssh`,
   database clients and HTTP writes aimed at non-local hosts. It catches slips. It is not a
-  sandbox.
+  sandbox. A review does not start in an agent where the hook does not run.
 - The analysis workers only read. Their task forbids running project code, editing files and
   posting.
-- Repro workers load the `thorough-review-repro` skill, which registers the same guard for their
-  whole session. Each works in a fresh checkout and starts no servers, containers or databases.
-  Rows that need one stay with the main agent. Repro workers are always Claude, because the
-  guard is a Claude Code hook.
+- Repro workers follow the `thorough-review-repro` skill, with the same guard for their whole
+  session. Each works in a fresh checkout and starts no servers, containers or databases. Rows
+  that need one stay with the main agent.
 - Posting only happens when you ask, through `post.py`, as your `gh` account.
 - A review runs at least three agents at xhigh effort, so a large PR uses a noticeable share of
   your plan limits.
@@ -183,11 +210,13 @@ API or a quote reply, which is why they never hold the text of findings you chos
 
 - `skill/thorough-review/config.json` sets the reviewers under `workers`. Add, remove or change
   them there; each needs its own `key` and `id_prefix`. A model that carries its effort in its
-  id takes `"effort": null`, because Orca refuses a separate effort for it. The same file sets
-  the agent a handoff starts. Run `./install.sh` again after editing, or edit the installed copy
+  id takes `"effort": null`, because Orca refuses a separate effort for it. `main` in the same
+  file is the agent that a handoff and `start_review.py` start: `claude`, `codex` or
+  `antigravity`. Run `./install.sh` again after editing, or edit the installed copy
   in `~/.claude/skills/thorough-review/`.
 - `repro_workers` in the same file sets `min_rows` (rows left before repro workers start,
-  default 6), `max_workers` (default 3), and their model and effort.
+  default 6), `max_workers` (default 3), and their agent, model and effort. What is left out is
+  the same as for `main`.
 - To change settings on one machine without editing the file, use environment variables:
   `TR_<KEY>_MODEL` and `TR_<KEY>_EFFORT` for each reviewer (for example `TR_CODEX_MODEL`),
   `TR_MAIN_MODEL`, `TR_MAIN_EFFORT`, `TR_REPRO_MODEL`, `TR_REPRO_EFFORT`, `TR_REPRO_MIN_ROWS` and
@@ -202,6 +231,7 @@ skill/thorough-review/
   worker-spec.md              the task every analysis worker gets
   repro-spec.md               the task a repro worker gets (its rows and setup notes)
   config.json                 models, efforts, repro-worker settings
+  scripts/start_review.py     starts a review with the main agent from config.json
   scripts/prepare.py          resolves the PR or branch, writes the run folder, or hands off
   scripts/start_workers.py    starts all analysis workers at once
   scripts/repro_workers.py    plans, starts, collects and cleans up repro workers
@@ -210,9 +240,11 @@ skill/thorough-review/
   scripts/viewer.py           tells the desktop app about a new run, when it is installed
   scripts/stats.py            per-reviewer statistics from posted reviews and local run folders
   scripts/guard_local_only.py the local-only hook
+  scripts/guard_hook.py       adds that hook to Codex or Antigravity
+  scripts/repro_guard.py      turns it on for a repro worker that is not Claude
   tests/
 skill/thorough-review-repro/
-  SKILL.md                    what a repro worker does; registers the local-only guard
+  SKILL.md                    what a repro worker does; registers the local-only guard for Claude
 plugin/                       the Orca plugin: status bar button, palette command, panel
 install.sh                    copies the skills to ~/.claude/skills/
 ```

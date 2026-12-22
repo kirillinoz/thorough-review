@@ -258,6 +258,12 @@ class ReproWorkersTest(Run):
         code, out, _ = self.repro("start")
         self.assertEqual((code, out["status"]), (1, "error"))  # never twice
 
+    def test_a_worker_that_is_not_claude_turns_its_guard_on_first(self):
+        action = repro_workers.first_action("codex")
+        self.assertIn(f"python3 {SCRIPTS}/repro_guard.py", action)
+        self.assertIn("thorough-review-repro/SKILL.md", action)
+        self.assertNotIn("Skill tool", action)
+
     def test_a_failed_start_is_reported_and_its_rows_stay_pending(self):
         self.review()
         self.env["STUB_FAIL_SUFFIX"] = "-r2"
@@ -358,6 +364,34 @@ class ReproWorkersTest(Run):
         code, out, _ = self.repro("cleanup")
         self.assertEqual(out["report"], ["r1: worker is still running (kept)"])
         self.assertTrue(path.exists())
+
+
+class ReproGuardTest(Run):
+    """A repro worker that is not Claude, in a workspace where no review is active."""
+
+    def start(self, guarded):
+        command = f"python3 {SCRIPTS}/repro_guard.py"
+        if guarded:
+            self.hook(command)
+        result = subprocess.run([sys.executable, str(SCRIPTS / "repro_guard.py")], cwd=self.repo,
+                                capture_output=True, text=True)  # fmt: skip
+        return result.returncode, json.loads(result.stdout)
+
+    def hook(self, command):
+        event = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": self.repo})
+        return subprocess.run([sys.executable, str(SCRIPTS / "guard_local_only.py")], input=event,
+                              capture_output=True, text=True, check=True).stdout  # fmt: skip
+
+    def test_the_guard_acts_from_the_first_step_on(self):
+        self.assertEqual(self.hook("git push"), "")
+        self.assertEqual(self.start(guarded=True), (0, {"status": "guarded"}))
+        self.assertIn("deny", self.hook("git push"))
+
+    def test_a_worker_without_the_guard_hands_everything_back(self):
+        code, out = self.start(guarded=False)
+        self.assertEqual((code, out["status"]), (1, "unguarded"))
+        self.assertIn("Hand back every row", out["next"])
+        self.assertFalse((Path(self.repo) / ".thorough-review" / "REPRO").exists())
 
 
 class ThreeReviewersTest(Run):

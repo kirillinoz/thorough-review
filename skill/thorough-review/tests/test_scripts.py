@@ -15,6 +15,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
+import common  # noqa: E402
 import guard_local_only as guard  # noqa: E402
 import render  # noqa: E402
 
@@ -57,6 +58,14 @@ index 5555555..0000000
 -export const a = 1
 -export const b = 2
 """
+
+
+def run_guard(event, *flags):
+    """What the hook answers to an agent's event."""
+    return subprocess.run(
+        [sys.executable, str(SCRIPTS / "guard_local_only.py"), *flags], input=json.dumps(event),
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
 
 
 class GuardTest(unittest.TestCase):
@@ -136,6 +145,44 @@ class GuardTest(unittest.TestCase):
             decision = json.loads(run())["hookSpecificOutput"]
             self.assertEqual(decision["permissionDecision"], "deny")
             self.assertIn("git push", decision["permissionDecisionReason"])
+
+    def test_antigravity_is_refused_in_its_own_format(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            runs = Path(tmp) / ".thorough-review"
+            runs.mkdir()
+            (runs / "ACTIVE").write_text("pr-1\n")
+
+            def hook(command, name="run_command", **where):
+                call = {"name": name, "args": {"CommandLine": command}}
+                return run_guard({"toolCall": call, "hookEventName": "PreToolUse", **where})
+
+            for where in ({"cwd": tmp}, {"cwd": "", "workspacePaths": [tmp]}):
+                answer = json.loads(hook("git push", **where))
+                self.assertEqual(answer["decision"], "deny")
+                self.assertIn("git push", answer["reason"])
+            self.assertEqual(hook("git status", cwd=tmp), "")
+            self.assertEqual(hook("git push", name="view_file", cwd=tmp), "")
+
+    def test_strange_input_is_ignored(self):
+        for event in ([], {}, {"toolCall": {"name": "run_command"}}, {"tool_name": "Bash"}):
+            with self.subTest(event=event):
+                self.assertEqual(run_guard(event), "")
+
+    def test_a_mark_counts_once_and_not_forever(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            start = f"python3 {SCRIPTS}/prepare.py 7"
+            self.assertFalse(common.guard_ran(tmp))
+            run_guard({"tool_name": "Bash", "tool_input": {"command": "python3 prepare.py"}, "cwd": tmp})
+            self.assertFalse(common.guard_ran(tmp), "a prepare.py of the project itself")
+            run_guard({"tool_name": "Bash", "tool_input": {"command": start}, "cwd": tmp})
+            self.assertTrue(common.guard_ran(tmp))
+            self.assertFalse(common.guard_ran(tmp))
+            for text in (str(time.time() - common.GUARD_MARK_LASTS_S - 1), str(time.time() + 99), "x"):
+                common.guard_mark(tmp).write_text(text)
+                self.assertFalse(common.guard_ran(tmp), text)
+            self.assertFalse(common.guard_ran(os.path.dirname(os.path.realpath(tmp))))
 
 
 class AnchorTest(unittest.TestCase):
@@ -459,7 +506,10 @@ class PrepareTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def prepare(self, *args):
+    def prepare(self, *args, guarded=True):
+        if guarded:  # as in an agent whose hook runs before each command
+            command = f"python3 {SCRIPTS}/prepare.py"
+            run_guard({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": self.repo})
         env = {**os.environ, "ORCA_CLI_COMMAND": "/nonexistent/orca", "TR_VIEWER": "off",
                **self.extra_env}  # fmt: skip
         result = subprocess.run([sys.executable, str(SCRIPTS / "prepare.py"), *args], cwd=self.repo,
@@ -480,6 +530,12 @@ class PrepareTest(unittest.TestCase):
                                 capture_output=True, text=True).stdout  # fmt: skip
         self.assertEqual(status, "")  # the run directory ignores itself
         self.assertEqual([w["key"] for w in out["workers"]], ["claude", "codex"])
+
+    def test_nothing_starts_in_an_agent_without_the_guard(self):
+        code, out = self.prepare("--base", "main", guarded=False)
+        self.assertEqual((code, out["status"]), (1, "unguarded"))
+        self.assertIn("guard_hook.py add codex", out["message"])
+        self.assertFalse(Path(self.repo, ".thorough-review").exists())
 
     def test_the_viewer_app_is_told_about_a_new_run_and_nothing_else(self):
         with tempfile.TemporaryDirectory() as outside:

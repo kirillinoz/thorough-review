@@ -16,6 +16,10 @@ You are a reproduction worker of a thorough review. The main reviewer merged the
 independent reviewers into rows, set this project up once, and handed you a group of rows. Your
 task message lists them under "Your rows" and gives notes on how this project runs.
 
+The lines above the title are for Claude Code. In any other agent, your task message told you to
+run `repro_guard.py` first. If it did not answer `guarded`, run nothing from this project: do what
+its `next` says.
+
 For each row, try to make the bug happen, then report what you saw. Your verdicts go straight
 into the review's matrix and into comments a developer will act on, so a verdict must rest on
 something you ran.

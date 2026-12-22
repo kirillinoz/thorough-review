@@ -11,6 +11,7 @@ Prints one JSON object. `status` is one of:
   elsewhere  the PR is checked out in another Orca workspace; run `handoff` and stop
   missing    the PR is checked out nowhere; run `handoff` (fetch, then create a workspace) and stop
   behind     the PR has newer commits; run `update`, then this script again
+  unguarded  the local-only guard does not run in this agent; nothing was created
   empty      nothing differs from the base
   error      see `message`
 
@@ -32,13 +33,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (  # noqa: E402
     ACTIVE_MARKER,
+    NO_GUARD,
     RUNS_DIRNAME,
+    effort_flags,
     emit,
     git,
     git_out,
+    guard_ran,
     load_config,
     orca_cli,
     sh,
+    start_prompt,
     write_json,
 )
 from viewer import show  # noqa: E402
@@ -117,22 +122,22 @@ def head_relation(root, head, pr_head):
     return "diverged"
 
 
-def launch_flags(config, prompt):
+def launch_flags(config, command, number):
     main = config["main"]
     return [
-        "--agent", main["agent"], "--model", main["model"], "--effort", main["effort"],
-        "--prompt", prompt,
+        "--agent", main["agent"], "--model", main["model"], *effort_flags(main),
+        "--prompt", start_prompt(main["agent"], command, str(number)),
     ]  # fmt: skip
 
 
-def handoff_elsewhere(config, prompt, path):
+def handoff_elsewhere(config, command, number, path):
     cli = orca_cli() or "orca"
     argv = [cli, "agent", "launch", "--worktree", f"path:{path}"]
-    argv += launch_flags(config, prompt) + ["--focus", "--json"]
+    argv += launch_flags(config, command, number) + ["--focus", "--json"]
     return [shlex.join(argv)]
 
 
-def handoff_missing(config, prompt, number, remote):
+def handoff_missing(config, command, number, remote):
     # `orca worktree create --pr` only links the PR to the workspace; it does not check the PR
     # out. So the head is fetched to a ref of its own (this also works for PRs from forks) and
     # the workspace starts from that ref.
@@ -141,7 +146,7 @@ def handoff_missing(config, prompt, number, remote):
     fetch = ["git", "fetch", remote, f"+refs/pull/{number}/head:{ref}"]
     create = [cli, "worktree", "create", "--name", f"pr-{number}-review"]
     create += ["--base-branch", f"{remote}/pr/{number}", "--pr", str(number), "--no-parent"]
-    create += launch_flags(config, prompt) + ["--activate", "--json"]
+    create += launch_flags(config, command, number) + ["--activate", "--json"]
     return [shlex.join(fetch), shlex.join(create)]
 
 
@@ -193,6 +198,10 @@ def main():
     if code != 0:
         fail("Not inside a git repository. Open the PR's workspace and run again.")
     root = top.strip()
+    # Before anything exists: the coordinator is about to run code that nobody has approved.
+    if not guard_ran(root):
+        emit({"status": "unguarded", "message": NO_GUARD})
+        sys.exit(1)
     head = git_out(root, "rev-parse", "HEAD")
     branch = git_out(root, "rev-parse", "--abbrev-ref", "HEAD") or "HEAD"
     if not head:
@@ -242,7 +251,7 @@ def main():
                                f"{other.get('displayName') or other['path']!r}. Run `handoff`, "
                                "tell the user the review continues there, and stop.",
                     "workspace": {"path": other["path"], "name": other.get("displayName")},
-                    "handoff": handoff_elsewhere(config, f"{args.command} {pr['number']}",
+                    "handoff": handoff_elsewhere(config, args.command, pr["number"],
                                                  other["path"]),
                 })  # fmt: skip
                 return
@@ -253,8 +262,7 @@ def main():
                 "message": f"PR #{pr['number']} is not checked out in any Orca workspace. Run the "
                            "`handoff` commands in order (fetch the PR head, create its workspace "
                            "with the review agent), tell the user, and stop.",
-                "handoff": handoff_missing(config, f"{args.command} {pr['number']}", pr["number"],
-                                           remote),
+                "handoff": handoff_missing(config, args.command, pr["number"], remote),
             })  # fmt: skip
             return
 

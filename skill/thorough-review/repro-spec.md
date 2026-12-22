@@ -1,7 +1,6 @@
 # Reproduce review findings {{ROW_IDS}} ({{GROUP}})
 
-Your first action: load the `thorough-review-repro` skill with the Skill tool, then follow it.
-It holds the procedure and turns on a guard that keeps this session's commands on this machine.
+Your first action: {{FIRST_ACTION}}
 
 - Your workspace: the current directory, a fresh checkout of commit `{{HEAD}}`, made for this
   task only and removed after it.

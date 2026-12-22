@@ -3,15 +3,16 @@
 
 Usage:
   repro_workers.py plan <run_dir>      the groups it would start, or why reproducing alone is better
-  repro_workers.py start <run_dir>     start one Claude repro worker per group
+  repro_workers.py start <run_dir>     start one repro worker per group
   repro_workers.py collect <run_dir>   merge the verdicts that have arrived into review.json
   repro_workers.py cleanup <run_dir>   release finished workers and remove their workspaces
 
 Rows still `pending` are grouped so that rows on the same file (or with the same `repro_group`)
 go to the same worker; rows marked `needs_services` or handed back stay with the main agent.
 Each worker gets an Orca workspace of its own: a fresh checkout of the reviewed commit, nested
-under this one, so temporary tests and test runs cannot collide. Workers run Claude only: the
-`thorough-review-repro` skill they load carries the local-only guard, a Claude Code hook.
+under this one, so temporary tests and test runs cannot collide. A Claude worker loads the
+`thorough-review-repro` skill, which carries the local-only guard; any other worker reads the same
+file and starts with `repro_guard.py`, which makes sure that the guard runs.
 """
 
 from __future__ import annotations
@@ -25,7 +26,17 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import SKILL_DIR, emit, git_out, load_config, orca_cli, read_json, sh, write_json  # noqa: E402
+from common import (  # noqa: E402
+    SKILL_DIR,
+    effort_flags,
+    emit,
+    git_out,
+    load_config,
+    orca_cli,
+    read_json,
+    sh,
+    write_json,
+)
 
 STATE_FILE = "repro-workers.json"
 OUTPUT_REL = ".thorough-review/repro.json"
@@ -96,6 +107,18 @@ def row_brief(row, run_dir, workers):
     return brief
 
 
+def first_action(agent):
+    """How a worker gets its procedure and its guard. Only Claude Code loads skills with hooks."""
+    if agent == "claude":
+        return ("load the `thorough-review-repro` skill with the Skill tool, then follow it.\n"
+                "It holds the procedure and turns on a guard that keeps this session's commands "
+                "on this machine.")  # fmt: skip
+    return (f"run `python3 {SKILL_DIR}/scripts/repro_guard.py` in this workspace. It turns on a "
+            "guard\nthat keeps this session's commands on this machine, or says that the guard "
+            "is missing and what\nto do then. After that read "
+            f"`{SKILL_DIR.with_name('thorough-review-repro')}/SKILL.md` in full and\nfollow it.")  # fmt: skip
+
+
 def target_line(context):
     pr = context.get("pr")
     if pr:
@@ -143,6 +166,7 @@ def cmd_start(run_dir, context, review, config):
             "ROW_IDS": ", ".join(ids), "GROUP": name, "HEAD": context["head"],
             "TARGET": target_line(context), "SETUP": setup.read_text().strip(),
             "ROWS_JSON": json.dumps(briefs, indent=2, ensure_ascii=False),
+            "FIRST_ACTION": first_action(settings["agent"]),
         }.items():  # fmt: skip
             spec = spec.replace("{{" + key + "}}", value)
         spec_file = run_dir / f"repro-{name}.spec.md"
@@ -155,7 +179,7 @@ def cmd_start(run_dir, context, review, config):
             "--comment", f"thorough-review {context['run_id']}: reproduction worker, "
                          "removed when the review ends",
             "--agent", settings["agent"], "--model", settings["model"],
-            "--effort", settings["effort"], "--task-title", f"Reproduce {', '.join(ids)}", "--json",
+            *effort_flags(settings), "--task-title", f"Reproduce {', '.join(ids)}", "--json",
         ]  # fmt: skip
         proc = subprocess.Popen(argv, cwd=context["repo_root"], stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True)  # fmt: skip

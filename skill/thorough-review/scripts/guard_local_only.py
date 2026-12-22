@@ -2,13 +2,19 @@
 """PreToolUse guard for /thorough-review: while a review is running, refuse shell commands that
 leave this machine (posting to the pull request, pushing, deploying, remote hosts and databases).
 
-Registered by the skill's frontmatter for Bash calls of the main review agent. It reads the hook
-JSON on stdin and answers with a deny decision, or stays silent to let the normal permission
-flow decide. It is active only while <repo>/.thorough-review/ACTIVE exists, which prepare.py
-writes and `render.py --final` removes, so it never outlives the review.
+In Claude Code the skill's frontmatter registers it for the Bash calls of the main review agent.
+In Codex and Antigravity `guard_hook.py` adds it to the agent's own hooks. It reads the hook JSON
+on stdin and answers with a deny decision, or stays silent to let the normal permission flow
+decide. It is active only while <repo>/.thorough-review/ACTIVE exists, which prepare.py writes
+and `render.py --final` removes, so it never outlives the review. In the workspace of a repro
+worker that is not Claude, REPRO does the same; `repro_guard.py` writes it.
 
 With --always it is active whatever the marker says: the thorough-review-repro skill registers
 it that way, because a repro worker's session exists only for the review.
+
+An agent can skip a hook without a word: Codex does until the user has trusted it. So the guard
+leaves a mark when it sees a script start that needs it, and that script refuses to go on without
+one (`guard_ran` in common.py).
 
 This is a seat belt against a slip, not a sandbox: a command can be written to get past it.
 """
@@ -20,6 +26,13 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import ACTIVE_MARKER, REPRO_MARKER, RUNS_DIRNAME, leave_guard_mark  # noqa: E402
+
+# The scripts that check for the guard, by their place in the skill: other projects have a
+# prepare.py too.
+NEEDS_GUARD = re.compile(r"thorough-review[^;&|\n]*/(prepare|repro_guard)\.py\b")
 
 LOCAL_HOSTS = re.compile(
     r"^(localhost|127(\.\d+){3}|0\.0\.0\.0|\[?::1\]?|host\.docker\.internal|[a-z0-9_-]+)$", re.I
@@ -117,7 +130,32 @@ def review_active(cwd):
         ).stdout.strip()  # fmt: skip
     except (OSError, subprocess.SubprocessError):
         return False
-    return bool(top) and (Path(top) / ".thorough-review" / "ACTIVE").exists()
+    runs = Path(top) / RUNS_DIRNAME
+    return bool(top) and any((runs / name).exists() for name in (ACTIVE_MARKER, REPRO_MARKER))
+
+
+def read_event(event):
+    """(command, folder, how to refuse) of a shell call, or None for anything else.
+
+    Claude Code and Codex send the same JSON; Antigravity has its own.
+    """
+    call = event.get("toolCall")
+    if isinstance(call, dict):
+        if call.get("name") != "run_command":
+            return None
+        command = (call.get("args") or {}).get("CommandLine")
+        folder = event.get("cwd") or (event.get("workspacePaths") or [None])[0]
+        return str(command or ""), folder, lambda why: {"decision": "deny", "reason": why}
+    if event.get("tool_name") != "Bash":
+        return None
+    command = (event.get("tool_input") or {}).get("command")
+    return str(command or ""), event.get("cwd"), lambda why: {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": why,
+        }
+    }  # fmt: skip
 
 
 def main():
@@ -125,28 +163,23 @@ def main():
         event = json.load(sys.stdin)
     except ValueError:
         return
-    if event.get("tool_name") != "Bash":
+    call = read_event(event) if isinstance(event, dict) else None
+    if not call or not call[0].strip():
         return
-    command = str((event.get("tool_input") or {}).get("command") or "")
-    if not command.strip():
-        return
-    if "--always" not in sys.argv[1:] and not review_active(event.get("cwd")):
+    command, folder, refuse = call
+    if NEEDS_GUARD.search(command):
+        leave_guard_mark(folder)
+    if "--always" not in sys.argv[1:] and not review_active(folder):
         return
     reason = violation(command)
     if not reason:
         return
-    print(json.dumps({
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": (
-                f"thorough-review local-only guard: refused ({reason}). A review reproduces bugs "
-                "on this machine only and posts nothing. If the bug needs this to be shown, mark "
-                "the finding `not-attempted` with that reason. If the user asked for it, they can "
-                "run it themselves; the guard ends with `render.py --final`."
-            ),
-        }
-    }))  # fmt: skip
+    print(json.dumps(refuse(
+        f"thorough-review local-only guard: refused ({reason}). A review reproduces bugs "
+        "on this machine only and posts nothing. If the bug needs this to be shown, mark "
+        "the finding `not-attempted` with that reason. If the user asked for it, they can "
+        "run it themselves; the guard ends with `render.py --final`."
+    )))  # fmt: skip
 
 
 if __name__ == "__main__":

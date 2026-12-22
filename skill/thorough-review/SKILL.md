@@ -20,6 +20,16 @@ this machine, and hand the user a matrix and ready-to-post comment drafts.
 Arguments: `$ARGUMENTS` (a PR number, a PR URL, `--base <ref>`, or nothing for the change
 checked out in this workspace).
 
+**In another agent than Claude Code**, such as Codex or Antigravity, three things differ:
+
+- The lines above the title are for Claude Code only, and nothing fills in this file's variables.
+  Your first message says what CLAUDE_SKILL_DIR and ARGUMENTS stand for: put those values into
+  every command below yourself.
+- The local-only guard is a hook in your own settings, which the user has added. `prepare.py`
+  checks that it runs. Never add, change or trust it yourself.
+- There is no `/thorough-review` command. Where this file tells the user to start a review again,
+  the command is `python3 <CLAUDE_SKILL_DIR>/scripts/start_review.py [PR]`.
+
 The pipeline, in order:
 
 | Phase | What happens | Ends with |
@@ -79,6 +89,8 @@ It prints one JSON object. Act on `status`:
   order: they start a fresh review agent in the PR's own workspace (creating that workspace
   from the PR head when none exists). Tell the user where the review continues, and stop. Do
   not review from here: reproduction needs the PR's files and its own running app.
+- `unguarded`: the guard of rule 2 does not run in this session, and nothing was created. Do what
+  `message` says. Never review without the guard: you would run code that nobody has approved yet.
 - `empty` or `error`: report `message` to the user and stop.
 
 ## Phase 1: start the reviewers
@@ -224,9 +236,10 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/repro_workers.py plan <run_dir>
 left for helpers to pay off (by default at least 6 that need no running service, on at least two
 files). Then:
 
-1. `python3 ${CLAUDE_SKILL_DIR}/scripts/repro_workers.py start <run_dir>` starts one Claude repro
-   worker per group, each in a new workspace of its own checked out at the reviewed commit, with
-   `setup.md`, its rows and the local-only guard. Rows on one file go to the same worker.
+1. `python3 ${CLAUDE_SKILL_DIR}/scripts/repro_workers.py start <run_dir>` starts one repro worker
+   per group, each in a new workspace of its own checked out at the reviewed commit, with
+   `setup.md`, its rows and the local-only guard. Rows on one file go to the same worker. A worker
+   whose agent runs without the guard hands all its rows back.
 2. Meanwhile reproduce the rows that stay with you: `needs_services` rows and any handed back.
 3. End your turn. Each time a repro worker reports, run `repro_workers.py collect <run_dir>`: it
    writes the verdicts that arrived into `review.json`, for rows still pending only. Handle a

@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import SKILL_DIR, emit, orca_cli, read_json  # noqa: E402
+from common import SKILL_DIR, effort_flags, emit, orca_cli, read_json  # noqa: E402
 
 START_TIMEOUT_S = 300
 
@@ -81,7 +81,7 @@ def main():
             cli, "orchestration", "worker-start", "--environment", "local",
             "--spec-file", str(spec_file), "--worktree", "current",
             "--agent", worker["agent"], "--model", worker["model"],
-            *(["--effort", worker["effort"]] if worker.get("effort") else []),
+            *effort_flags(worker),
             "--task-title", f"{worker['label']} analysis: {title}", "--json",
         ]  # fmt: skip
         # All starts run at the same time: each one waits ~10 s for its agent to be ready.
