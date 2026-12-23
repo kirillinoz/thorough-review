@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -507,13 +508,13 @@ class PrepareTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def prepare(self, *args, guarded=True):
+    def prepare(self, *args, guarded=True, scripts=SCRIPTS):
         if guarded:  # as in an agent whose hook runs before each command
             command = f"python3 {SCRIPTS}/prepare.py"
             run_guard({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": self.repo})
         env = {**os.environ, "ORCA_CLI_COMMAND": "/nonexistent/orca", "TR_VIEWER": "off",
                **self.extra_env}  # fmt: skip
-        result = subprocess.run([sys.executable, str(SCRIPTS / "prepare.py"), *args], cwd=self.repo,
+        result = subprocess.run([sys.executable, str(scripts / "prepare.py"), *args], cwd=self.repo,
                                 capture_output=True, text=True, env=env)  # fmt: skip
         return result.returncode, json.loads(result.stdout)
 
@@ -622,6 +623,37 @@ class PrepareTest(unittest.TestCase):
             known.write_text("- **F1**")
             _, out = self.prepare("7", "--known", str(known))
             self.assertIn(f"--prompt '/thorough-review 7 --known {known.resolve()}'", out["handoff"][1])
+            _, out = self.prepare("7", "--reviewers", "codex")
+            self.assertIn("--prompt '/thorough-review 7 --reviewers codex'", out["handoff"][1])
+
+    def test_only_the_chosen_reviewers_are_in_the_run(self):
+        _, out = self.prepare("--base", "main", "--reviewers", "codex")
+        saved = json.loads(Path(out["run_dir"], "context.json").read_text())
+        for context in (out, saved):
+            self.assertEqual([w["key"] for w in context["workers"]], ["codex"])
+        code, out = self.prepare("--base", "main", "--reviewers", "gemini")
+        self.assertEqual((code, out["status"]), (1, "error"))
+        self.assertIn("There is no reviewer 'gemini'", out["message"])
+
+    def test_a_project_is_known_by_the_address_of_its_remote(self):
+        for address in ("git@github.com:o/r.git", "https://github.com/o/r", "https://github.com/o/r.git/",
+                        "ssh://git@github.com/o/r.git"):  # fmt: skip
+            self.assertEqual(common.project_name(address), "o/r", address)
+        for other in (None, "", "r"):
+            self.assertIsNone(common.project_name(other), other)
+
+    def test_the_reviewers_saved_for_a_project_review_it_unless_others_are_named(self):
+        with tempfile.TemporaryDirectory() as folder:
+            skill = Path(folder, "skill")
+            ignored = shutil.ignore_patterns("tests", "__pycache__")
+            shutil.copytree(SCRIPTS.parent, skill, ignore=ignored)
+            Path(skill, "projects.json").write_text('{"o/r": ["codex"]}')
+            keys = lambda out: [w["key"] for w in out["workers"]]  # noqa: E731
+            run = lambda *args: self.prepare("--base", "main", *args, scripts=skill / "scripts")[1]  # noqa: E731
+            self.assertEqual(keys(run()), ["claude", "codex"], "a repository without a remote")
+            self.git("remote", "add", "origin", "git@github.com:O/R.git")
+            self.assertEqual(keys(run()), ["codex"])
+            self.assertEqual(keys(run("--reviewers", "codex,claude")), ["claude", "codex"])
 
     def test_what_is_known_goes_into_the_run_and_along_with_a_handoff(self):
         known = Path(self.repo) / "list of known.md"

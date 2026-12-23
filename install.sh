@@ -13,7 +13,8 @@ skills="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
 for skill in thorough-review thorough-review-repro; do
   mkdir -p "$skills/$skill"
   # A copy, not a link: this checkout may be an Orca workspace that gets removed later.
-  rsync -a --delete --exclude '__pycache__' --exclude 'tests' "$here/skill/$skill/" "$skills/$skill/"
+  # projects.json is the user's own: who reviews which project.
+  rsync -a --delete --exclude '__pycache__' --exclude 'tests' --exclude 'projects.json' "$here/skill/$skill/" "$skills/$skill/"
 done
 chmod +x "$skills"/thorough-review/scripts/*.py
 

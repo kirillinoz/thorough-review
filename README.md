@@ -87,6 +87,7 @@ orca plugin uninstall local.thorough-review   # if you installed the plugin
 | The PR checked out in this workspace | `/thorough-review`, or press **Review PR** in the status bar |
 | A PR by number or URL | `/thorough-review 1234`, or type it in the **Thorough Review** panel |
 | A branch that has no PR yet | `/thorough-review --base main` |
+| A PR with only one of the reviewers | `/thorough-review 1234 --reviewers codex` |
 | The same change once more, to find what is missing | `/thorough-review 1234 --known <file>` |
 
 A PR that is checked out in another workspace is reviewed there: the agent starts a review agent
@@ -221,6 +222,10 @@ API or a quote reply, which is why they never hold the text of findings you chos
   file is the agent that a handoff and `start_review.py` start: `claude`, `codex` or
   `antigravity`. Run `./install.sh` again after editing, or edit the installed copy
   in `~/.claude/skills/thorough-review/`.
+- `~/.claude/skills/thorough-review/projects.json` says which of these reviewers look at a project,
+  by its name on GitHub: `{"owner/repo": ["codex"]}`. A project that is not in it gets all of them, and
+  `--reviewers` goes before it. [Reven](https://github.com/kirillinoz/reven) writes this file for
+  you; `install.sh` leaves it alone.
 - `repro_workers` in the same file sets `min_rows` (rows left before repro workers start,
   default 6), `max_workers` (default 3), and their agent, model and effort. What is left out is
   the same as for `main`.

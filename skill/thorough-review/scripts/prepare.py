@@ -2,9 +2,11 @@
 """Phase 0 of /thorough-review: resolve what is under review and create the run directory.
 
 Usage: prepare.py [<pr-number> | #<n> | <pr-url>] [--base <ref>] [--local-head] [--command <name>]
+                  [--reviewers <key>,…] [--known <file>]
 
 --local-head reviews what is checked out, also when the PR has newer commits. --command is the
-slash command the user typed, for a review that continues in another workspace.
+slash command the user typed, for a review that continues in another workspace. --reviewers takes only
+these from config.json, whatever projects.json says about the project.
 
 Prints one JSON object. `status` is one of:
   ready      the change is checked out here; `run_dir` holds diff.patch, files.txt, context.json
@@ -41,7 +43,10 @@ from common import (  # noqa: E402
     git_out,
     guard_ran,
     load_config,
+    named_reviewers,
     orca_cli,
+    project_name,
+    saved_reviewers,
     sh,
     start_prompt,
     write_json,
@@ -193,6 +198,7 @@ def main():
     parser.add_argument("--local-head", action="store_true")
     parser.add_argument("--command", default="/thorough-review")
     parser.add_argument("--known", help="a file with what earlier reviews of this change found")
+    parser.add_argument("--reviewers", help="only these, by their key in config.json: claude,codex")
     args = parser.parse_args()
 
     code, top, _ = sh(["git", "rev-parse", "--show-toplevel"])
@@ -216,6 +222,12 @@ def main():
             fail(f"What is known about the change can't be read: {error}")
 
     config = load_config()
+    reviewers = None
+    if args.reviewers is not None:
+        try:
+            reviewers = named_reviewers(config, args.reviewers)
+        except ValueError as error:
+            fail(str(error))
     number, url_repo = parse_target(args.target)
     current = (orca_json(root, "worktree", "current") or {}).get("worktree") or {}
     linked_pr = current.get("linkedPR") if isinstance(current.get("linkedPR"), int) else None
@@ -254,6 +266,8 @@ def main():
             arguments = [str(pr["number"])]
             if args.known:
                 arguments += ["--known", str(Path(args.known).resolve())]
+            if reviewers:
+                arguments += ["--reviewers", ",".join(worker["key"] for worker in reviewers)]
             arguments = shlex.join(arguments)
             other = find_other_workspace(root, current.get("repoId"), pr, root)
             if other:
@@ -347,6 +361,11 @@ def main():
         emit({"status": "empty", "message": f"Nothing differs from {base_ref} ({merge_base[:10]})."})
         return
 
+    if reviewers is None:
+        address = git_out(root, "remote", "get-url", remote) if remote else None
+        reviewers, problem = saved_reviewers(config, repo_slug or project_name(address))
+        warnings += [problem] if problem else []
+
     # --- run directory -----------------------------------------------------------------------
     slug = f"pr-{pr['number']}" if pr else "local-" + re.sub(r"[^A-Za-z0-9._-]+", "-", branch)[:40]
     runs = Path(root) / RUNS_DIRNAME
@@ -397,7 +416,7 @@ def main():
                if k in pr} if pr else None,
         "diff": {"files": files, "additions": additions, "deletions": deletions,
                  "patch_lines": patch.count("\n")},
-        "workers": config["workers"],
+        "workers": reviewers,
         "known": str(known_file) if known is not None else None,
         "warnings": warnings,
         # The chat this review runs in, so the viewer app can show its state and lead back to it.

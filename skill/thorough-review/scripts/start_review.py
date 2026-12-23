@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Starts a review with the coordinator from config.json, in the Orca workspace it is called from.
 
-Usage: start_review.py [<pr-number> | <pr-url>] [--base <ref>] [--known <file>] [--dry-run]
+Usage: start_review.py [<pr-number> | <pr-url>] [--base <ref>] [--reviewers <key>,…]
+                       [--known <file>] [--dry-run]
 
 In Claude Code `/thorough-review` does the same. Codex and Antigravity have no such command: they
 are told to read SKILL.md instead. --dry-run starts nothing and only prints what would be started;
@@ -26,6 +27,7 @@ from common import (  # noqa: E402
     emit,
     git_out,
     load_config,
+    named_reviewers,
     orca_cli,
     sh,
     start_prompt,
@@ -45,6 +47,7 @@ def main():
     parser.add_argument("target", nargs="?", help="a pull request's number or address")
     parser.add_argument("--base", help="review this workspace against that branch or commit")
     parser.add_argument("--known", help="a file with what earlier reviews of this change found")
+    parser.add_argument("--reviewers", help="only these, by their key in config.json: claude,codex")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     for text in filter(None, (args.target, args.base)):
@@ -54,6 +57,7 @@ def main():
         fail(f"{args.known!r} is not a file.")
     try:
         config = load_config()
+        wanted = named_reviewers(config, args.reviewers) if args.reviewers is not None else []
     except ValueError as error:
         fail(str(error))
     main_agent = config["main"]
@@ -71,6 +75,7 @@ def main():
     arguments = [args.target] if args.target else []
     arguments += ["--base", args.base] if args.base else []
     arguments += ["--known", shlex.quote(str(Path(args.known).resolve()))] if args.known else []
+    arguments += ["--reviewers", shlex.quote(",".join(w["key"] for w in wanted))] if wanted else []
     arguments = " ".join(arguments)
     prompt = start_prompt(agent, "/thorough-review", arguments)
     answer = {"agent": agent, "model": main_agent["model"], "effort": main_agent["effort"],

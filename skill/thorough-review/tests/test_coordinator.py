@@ -151,6 +151,14 @@ class StartReviewTest(Home):
         answer = self.script("start_review.py", "7", "--known", str(self.skill / "nowhere.md"))
         self.assertEqual(answer["status"], "error")
 
+    def test_the_chosen_reviewers_are_passed_on(self):
+        answer = self.script("start_review.py", "7", "--reviewers", " Codex", "--dry-run")
+        self.assertEqual(answer["prompt"], "/thorough-review 7 --reviewers codex")
+        for wrong in ("codex,gemini", "", "$(id)"):
+            answer = self.script("start_review.py", "7", f"--reviewers={wrong}", "--dry-run")
+            self.assertEqual(answer["status"], "error", wrong)
+            self.assertIn("config.json has: claude, codex.", answer["message"])
+
     def test_what_orca_refuses_is_passed_on(self):
         self.env["STUB_ANSWER"] = '{"ok": false, "error": {"message": "no such model"}}'
         answer = self.script("start_review.py")
@@ -187,6 +195,30 @@ class ConfigTest(Home):
         self.configure(repro_workers={"agent": "claude", "model": "claude-opus-5-5"})
         repro = self.load()["repro_workers"]
         self.assertEqual((repro["agent"], repro["effort"]), ("claude", None), "not the effort of Codex")
+
+    def saved(self, project, projects):
+        """The reviewers of a project, and what is said about projects.json."""
+        if projects is not None:
+            (self.skill / "projects.json").write_text(projects)
+        code = ("import json, sys, common; found = common.saved_reviewers(common.load_config(), "
+                "sys.argv[1] or None); print(json.dumps([[w['key'] for w in found[0]], found[1]]))")  # fmt: skip
+        env = {**self.env, "PYTHONPATH": str(self.skill / "scripts")}
+        out = subprocess.run([sys.executable, "-c", code, project], capture_output=True, text=True, env=env,
+                             check=True)  # fmt: skip
+        return json.loads(out.stdout)
+
+    def test_a_project_has_the_reviewers_that_were_saved_for_it(self):
+        everyone = ["claude", "codex"]
+        self.assertEqual(self.saved("o/r", None), [everyone, None])
+        projects = json.dumps({"O/R": ["codex"], "o/none": [], "o/gone": ["gemini"], "o/odd": "codex"})
+        self.assertEqual(self.saved("o/r", projects), [["codex"], None])
+        for other in ("o/none", "o/gone", "o/odd", "o/else", ""):
+            self.assertEqual(self.saved(other, None), [everyone, None], other)
+
+    def test_a_broken_file_of_projects_stops_no_review(self):
+        for broken in ("{", "[]"):
+            self.assertEqual(self.saved("o/r", broken)[0], ["claude", "codex"])
+        self.assertIn("every reviewer takes part", self.saved("o/r", "{")[1])
 
 
 if __name__ == "__main__":

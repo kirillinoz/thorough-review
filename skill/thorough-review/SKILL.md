@@ -1,7 +1,7 @@
 ---
 name: thorough-review
 description: Thorough multi-agent review of a pull request or local branch, run inside Orca. Several reviewer agents (by default Claude and Codex) each look for bugs on their own, their findings are merged into a who-found-what matrix, every finding is reproduced on this machine, and PR comments are drafted, and posted only on request. Use when the user runs /thorough-review, presses "Review PR", or asks for a thorough, deep or multi-agent review of a PR by number or URL, or of the current workspace; also when they ask to post findings of such a review.
-argument-hint: "[PR number | PR URL] [--base <ref>] [--known <file>]"
+argument-hint: "[PR number | PR URL] [--base <ref>] [--reviewers claude,codex] [--known <file>]"
 allowed-tools: Bash(python3 ${CLAUDE_SKILL_DIR}/scripts/*) Bash(orca orchestration *) Bash(git diff *) Bash(git log *) Bash(git show *) Bash(git status *) Bash(gh pr view *) Bash(gh pr diff *)
 hooks:
   PreToolUse:
@@ -19,7 +19,9 @@ this machine, and hand the user a matrix and ready-to-post comment drafts.
 
 Arguments: `$ARGUMENTS` (a PR number, a PR URL, `--base <ref>`, or nothing for the change
 checked out in this workspace). `--known <file>` comes with a change that was reviewed before: it
-lists what is known about it, and this review adds what is missing.
+lists what is known about it, and this review adds what is missing. `--reviewers <key>,…` has only
+these reviewers look, by their `key` in `config.json`. When the user names them in words ("only with
+Codex"), pass that option yourself.
 
 **In another agent than Claude Code**, such as Codex or Antigravity, three things differ:
 
@@ -81,6 +83,8 @@ It prints one JSON object. Act on `status`:
 
 - `ready`: the change is checked out here. Keep `run_dir`; every later step uses it. Tell the
   user in one line what is under review (PR, base, head, size) and pass on any `warnings`.
+  Name the reviewers too when `workers` has fewer than `config.json`: the user chose them for this
+  review or for this project.
   When `known` names a file, add that this review looks for what the earlier ones have missed.
   When `viewer` is true, say that the map and the steps of the change are being prepared in the
   Reven app. The app reads this run directory as you fill it and keeps its own files
@@ -102,8 +106,8 @@ It prints one JSON object. Act on `status`:
 python3 ${CLAUDE_SKILL_DIR}/scripts/start_workers.py <run_dir>
 ```
 
-This starts every reviewer listed under `workers` in `${CLAUDE_SKILL_DIR}/config.json` (by default
-Claude and Codex) in this workspace as Orca workers, all at the same time, with the models from `${CLAUDE_SKILL_DIR}/config.json`. Each writes
+This starts every reviewer listed under `workers` in the run's `context.json` (all of
+`${CLAUDE_SKILL_DIR}/config.json`, by default Claude and Codex, unless the user chose fewer) in this workspace as Orca workers, all at the same time, with the models from `${CLAUDE_SKILL_DIR}/config.json`. Each writes
 `<run_dir>/findings-<key>.json`. Keep the `dispatch_id` of each from the output.
 
 Then **end your turn** with one line saying the reviewers are running. Do not wait, poll,

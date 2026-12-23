@@ -14,6 +14,9 @@ SKILL_DIR = Path(__file__).resolve().parent.parent
 RUNS_DIRNAME = ".thorough-review"
 ACTIVE_MARKER = "ACTIVE"
 REPRO_MARKER = "REPRO"
+# Which reviewers look at a project, by its name on GitHub: {"owner/repo": ["codex"]}. The user's own
+# file, not part of the skill: install.sh leaves it alone.
+PROJECTS = SKILL_DIR / "projects.json"
 
 # The agents that can run the reviewed code: those the local-only guard is known to work in.
 GUARDED_AGENTS = {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity"}
@@ -22,6 +25,8 @@ GUARD_MARK = "thorough-review-guard"
 GUARD_MARK_LASTS_S = 600
 
 SAFE_TOKEN = re.compile(r"^[A-Za-z0-9._:/@\[\]-]+$")
+# The end of a remote's address: git@host:owner/repo.git, https://host/owner/repo
+REMOTE_NAME = re.compile(r"[/:]([^/:\s]+/[^/:\s]+?)(?:\.git)?/?$")
 
 
 def sh(args, cwd=None, timeout=120):
@@ -161,6 +166,40 @@ def load_config():
     if repro["min_rows"] < 2 or not 1 <= repro["max_workers"] <= 6:
         raise ValueError("config: repro_workers needs min_rows >= 2 and max_workers 1-6")
     return config
+
+
+def project_name(address):
+    """'owner/repo' from the address of a remote, or None."""
+    match = REMOTE_NAME.search(address or "")
+    return match.group(1) if match else None
+
+
+def named_reviewers(config, text):
+    """The reviewers in a list like 'claude,codex'. Raises ValueError for one that does not exist."""
+    wanted = {name.strip().lower() for name in text.split(",") if name.strip()}
+    known = {worker["key"].lower(): worker for worker in config["workers"]}
+    unknown = sorted(wanted - set(known))
+    if unknown or not wanted:
+        what = f"There is no reviewer {', '.join(map(repr, unknown))}." if unknown else "No reviewer named."
+        raise ValueError(f"{what} config.json has: {', '.join(known)}.")
+    return [worker for key, worker in known.items() if key in wanted]
+
+
+def saved_reviewers(config, project):
+    """-> (the reviewers of this project, what is wrong with projects.json). All of them when nothing
+    is saved, or only reviewers that config.json no longer has."""
+    everyone = config["workers"]
+    try:
+        projects = json.loads(PROJECTS.read_text())
+    except FileNotFoundError:
+        return everyone, None
+    except (OSError, ValueError) as error:
+        return everyone, f"{PROJECTS} can't be read, so every reviewer takes part: {error}"
+    if not project or not isinstance(projects, dict):
+        return everyone, None
+    saved = {str(name).lower(): keys for name, keys in projects.items()}.get(project.lower())
+    keys = {str(key).lower() for key in saved} if isinstance(saved, list) else set()
+    return [worker for worker in everyone if worker["key"].lower() in keys] or everyone, None
 
 
 def read_json(path):
