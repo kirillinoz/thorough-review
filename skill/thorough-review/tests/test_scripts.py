@@ -233,6 +233,7 @@ def finding(**over):
         "severity_reason": "Every order with a percentage coupon is overcharged.",
         "repro": "`npx vitest run src/cart.repro.test.ts`", "fix": "Multiply by (1 - percent / 100).",
         "suggestion": "  return total * (1 - percent / 100)",
+        "cause": "introduced", "cause_reason": "discount is new here.", "fix_size": "small",
     }  # fmt: skip
     return {**base, **over}
 
@@ -346,6 +347,39 @@ class RenderTest(unittest.TestCase):
         posted = (self.run_dir / "comments.json").read_text()  # for the user only, never posted
         self.assertNotIn("overcharged", posted)
         self.assertNotIn("↑", posted)
+
+    def test_each_finding_says_whether_the_change_caused_it_and_how_much_its_fix_takes(self):
+        review = self.full_review()
+        for field in ("cause", "cause_reason", "fix_size"):
+            review["findings"][0].pop(field)
+            review["findings"][2].pop(field)  # refuted: there is no bug that could have a cause
+        review["findings"][1].update(cause_reason=" ", fix_size="tiny", broken_by_fix="yes")
+        self.write("review.json", review)
+        refused = self.render()
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("F1: `cause` must be one of introduced, exposed, older", refused.stderr)
+        self.assertIn("F1: `fix_size` must be one of small, large", refused.stderr)
+        self.assertIn("F2: `cause_reason` is empty: what shows that it is introduced?", refused.stderr)
+        self.assertIn("F2: `fix_size` must be one of small, large", refused.stderr)
+        self.assertIn("F2: `broken_by_fix` must be true or false", refused.stderr)
+        self.assertNotIn("F3", refused.stderr)
+        self.assertEqual(self.render("--draft").returncode, 0)  # the matrix does not wait for it
+
+        review["findings"][0].update(cause="older", cause_reason="The same line is at the merge base.",
+                                     fix_size="large")  # fmt: skip
+        review["findings"][1].update(cause="introduced", cause_reason="The fix of the empty cart moved "
+                                     "the rounding.", fix_size="small", broken_by_fix=True)  # fmt: skip
+        self.write("review.json", review)
+        result = self.render()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("- **Cause:** it happens in the same way without this change — The same line is "
+                      "at the merge base.", result.stdout)  # fmt: skip
+        self.assertIn("- **Suggested fix (large):** Multiply", result.stdout)
+        self.assertIn("- **Cause:** this change brought it in; it comes from the fix of an earlier "
+                      "finding — The fix of the empty cart moved the rounding.", result.stdout)  # fmt: skip
+        posted = (self.run_dir / "comments.json").read_text()  # for the user only, never posted
+        self.assertNotIn("merge base", posted)
+        self.assertNotIn("moved the rounding", posted)
 
     def test_renders_matrix_drafts_and_payload_then_lifts_the_guard(self):
         self.write("review.json", self.full_review())

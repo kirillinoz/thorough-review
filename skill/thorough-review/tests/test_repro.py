@@ -52,7 +52,8 @@ WORKERS = [
 def row(rid, file, **over):
     base = {"id": rid, "title": f"bug {rid}", "severity": "medium", "file": file, "line": 3,
             "found_by": {"claude": [], "codex": []}, "reproduced": "pending", "evidence": "",
-            "problem": f"problem {rid}", "fix": f"fix {rid}", "severity_reason": f"why {rid}"}  # fmt: skip
+            "problem": f"problem {rid}", "fix": f"fix {rid}", "severity_reason": f"why {rid}",
+            "cause": "introduced", "cause_reason": f"new {rid}", "fix_size": "small"}  # fmt: skip
     return {**base, **over}
 
 

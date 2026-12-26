@@ -180,6 +180,11 @@ it, its row gets `"reproduced": "not-attempted"` with the evidence `Known alread
 you do not reproduce it again. When it has something new, such as another trigger, it is a finding
 like any other.
 
+The file also says of which commit each earlier review was, and what of it was posted or sent to an
+agent. When the fix of such an entry brought a bug in, set `"broken_by_fix": true` on its row and name
+the entry in `cause_reason`. `git diff <that commit> HEAD -- <file>` shows what was changed since. A bug
+in other new code is not one of these, and neither is an entry that was not fixed.
+
 `review.json` holds one row per finding. Number rows `F1`, `F2`, … in the order you create them;
 the report sorts them by severity.
 
@@ -201,7 +206,11 @@ the report sorts them by severity.
       "problem": "applyDiscount(total, percent) returns total - percent, so a 10% discount on 200.00 gives 190.00 instead of 180.00.",
       "repro": "",
       "fix": "Multiply instead of subtracting: return total * (1 - percent / 100).",
-      "suggestion": ""
+      "suggestion": "",
+      "cause": "introduced",
+      "cause_reason": "applyDiscount is new in this change.",
+      "fix_size": "small",
+      "broken_by_fix": false
     }
   ]
 }
@@ -218,6 +227,20 @@ the report sorts them by severity.
   a plausible edge case; `low` is minor or unlikely. Check it again once the row is reproduced
   (Phase 5).
 - Fill `problem` and `fix` now, in your own words, from what you read: they are required.
+- `cause` says what this change has to do with the bug. Do not go by whether the line is in the diff:
+  a changed line can hold an old bug, and an unchanged one can break because of the change.
+  - `introduced`: the change brought it in.
+  - `exposed`: the faulty code is older, but the change makes the bug happen, or happen more often
+    or with worse results.
+  - `older`: it happens in the same way without this change. In a stacked PR that includes what
+    comes from the PR below it.
+
+  The reviewers' `pre_existing` is a hint, not the answer. Compare with the code before the change:
+  `git show <merge_base>:<file>`. `cause_reason` is one sentence with what shows it, such as "the same
+  check is missing at the merge base (`cart.ts:40`), and nothing in this change calls it more often".
+- `fix_size` is `small` when the fix is a few lines in one place and the author has nothing to decide.
+  It is `large` when it changes a contract, several callers or stored data, needs new logic, or depends
+  on what the author wants.
 - `"needs_services": true` on a row that can only be shown with a running server, container or
   database. Those rows stay with you if repro workers are used.
 - `"repro_group": "<label>"` on rows that must be reproduced together, such as one bug that hides
@@ -302,6 +325,12 @@ review, so `repro` and `evidence` are the only record.
 If you find a bug nobody reported while reproducing, add a row for it with every `found_by` list
 empty.
 
+**When reading does not settle the `cause`**, run the same proof against the old code: write the old
+version of the file next to the new one under a temporary name (`git show <merge_base>:<file>`), and
+point the test at that. When it fails there in the same way, the bug is `older`, or `exposed` if this
+change makes it happen more often. Do this only for rows where it is in doubt, never by checking out
+another commit.
+
 **Clean up as you go.** Delete each temporary file once its row has a verdict, stop every
 server and container you started (only those), and check `git status --short` before Phase 5.
 
@@ -324,6 +353,9 @@ identifiers and concrete values, and never refer to another finding by its F-num
   the row (the matrix marks those ↑ or ↓): one sentence on what moved it, such as "the repro
   showed it only with `legacyPricing` on, which no current tenant uses". Refuted rows need
   neither field.
+- `cause`, `cause_reason` and `fix_size`: look at them once more with what reproduction showed. Like the
+  severity, they are for the user deciding what to post and are never posted. Refuted rows need none
+  of them.
 - `suggestion` (optional): the exact replacement for lines `line` to `end_line` of the file at
   head, whole lines with their indentation. Only when the fix is that local; leave it empty
   otherwise. It becomes a GitHub suggestion block when those lines are in the diff. When two
@@ -345,8 +377,35 @@ It writes `report.md` (matrix, findings, drafts with the line each one pins to) 
 
 Your final answer to the user is that report as printed: the matrix table first, then the
 drafts. Keep the table exactly as rendered. After it add at most a few lines: what could not be
-verified and why, anything left running or changed, that nothing was posted, and that they can
-say which findings to post ("post F2 and F5", "post all").
+verified and why, anything left running or changed, that nothing was posted, which findings you
+would post (next section), and that they can say which ones to post ("post F2 and F5", "post all").
+
+### Which findings to recommend
+
+The Reven app ticks findings by these rules. Follow them too, so that you do not say something else
+than the app. It is advice: show every finding, and never set `comment: false` because of them.
+
+1. Only findings with the verdict `yes`.
+2. **Did this change cause it?** Leave out what is `older`: from `medium` up it is better a ticket of
+   its own, and a `low` one is dropped.
+3. **Which round is it?** Every fix is new code that somebody has to review again, so the bar rises:
+
+   | Round | Post |
+   | --- | --- |
+   | 1 | `medium` and up. If there is one of these, also each `low` with a `small` fix: the author is at it anyway. |
+   | 2 | `medium` and up |
+   | 3 and later | `high` and up. A `medium` is better a ticket. |
+
+   A round is over when findings were posted, or sent to an agent, and new commits followed. Another
+   review of the same commit is still the same round. The file that `known` names tells what was posted
+   or sent, and at which commit. Without it, take it for round 1.
+4. What is `broken_by_fix` is posted in any round, also when it is `low`.
+
+On the user's own PR, and on a branch without one, there is nobody to bother: in round 1, recommend to
+fix everything that the change caused, `low` and `large` ones too. From round 2 on the same bar holds.
+Ask `gh pr view <n> --json author` who the author is. The branch and the git user do not tell.
+
+Say in a few words why you leave out what you leave out.
 
 ## Posting (after the review, only when the user asks)
 

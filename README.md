@@ -34,6 +34,9 @@ Antigravity can [run the review](#another-main-agent-than-claude) instead of Cla
 5. The result is a **matrix**: finding × (Claude analysis, Codex analysis, reproduced). Each
    finding says why it has its severity. When reproduction shows a bug is worse or milder than
    the reviewers rated it, the matrix marks it ↑ or ↓ and the finding says what changed.
+   It also says whether this PR caused the bug or only shows an older one, and whether the fix is
+   small. From that the agent suggests what to post, and suggests less with each round of fixes: see
+   [which findings to recommend](skill/thorough-review/SKILL.md#which-findings-to-recommend).
 6. Each finding gets a **draft PR comment** with the line it pins to, the problem, how it was
    reproduced and a suggested fix. Nothing is posted until you say which ones ("post F2 and
    F5", "post all"). Posted comments don't name Claude or Codex or show the review's

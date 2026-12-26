@@ -29,6 +29,14 @@ from common import (  # noqa: E402
 )  # fmt: skip
 
 SEVERITIES = ["critical", "high", "medium", "low"]
+# What the change has to do with a bug, and how much its fix takes. The Reven app and "Which findings
+# to recommend" in SKILL.md go by these.
+CAUSES = {
+    "introduced": "this change brought it in",
+    "exposed": "older code, but this change makes it happen",
+    "older": "it happens in the same way without this change",
+}
+FIX_SIZES = ["small", "large"]
 VERDICTS = {
     "yes": "✅ yes",
     "no": "❌ no",
@@ -289,6 +297,26 @@ def severity_errors(review, workers, found):
                 not str(finding.get("severity_change") or "").strip():  # fmt: skip
             errors.append(f"{fid}: the reviewers rated it {rated} and the row says "
                           f"{finding['severity']}: say why in `severity_change`")  # fmt: skip
+    return errors
+
+
+def cause_errors(review):
+    """The final report says what the change has to do with each bug and how much its fix takes. For
+    the user deciding what to post; never posted, so post.py does not ask for it."""
+    errors = []
+    for finding in review["findings"]:
+        if finding.get("reproduced") == "refuted":
+            continue
+        fid = finding.get("id")
+        if finding.get("cause") not in CAUSES:
+            errors.append(f"{fid}: `cause` must be one of {', '.join(CAUSES)}")
+        elif not str(finding.get("cause_reason") or "").strip():
+            errors.append(f"{fid}: `cause_reason` is empty: what shows that it is "
+                          f"{finding['cause']}?")  # fmt: skip
+        if finding.get("fix_size") not in FIX_SIZES:
+            errors.append(f"{fid}: `fix_size` must be one of {', '.join(FIX_SIZES)}")
+        if finding.get("broken_by_fix", False) not in (True, False):
+            errors.append(f"{fid}: `broken_by_fix` must be true or false")
     return errors
 
 
@@ -611,12 +639,18 @@ def build(run_dir, context, review, found, draft):
             word = "Raised" if shift == "↑" else "Lowered"
             rated = rated_severity(finding, workers, found)
             out.append(f"- **{word} from {rated}:** {finding['severity_change'].strip()}")
+        if finding.get("cause") in CAUSES:
+            fixed = "; it comes from the fix of an earlier finding" if finding.get("broken_by_fix") else ""
+            reason = str(finding.get("cause_reason") or "").strip()
+            out.append(f"- **Cause:** {CAUSES[finding['cause']]}{fixed}" +
+                       (f" — {reason}" if reason else ""))  # fmt: skip
         helper = f" (repro worker {finding['reproduced_by']})" if finding.get("reproduced_by") else ""
         out.append(f"- **Reproduced:** {verdict}{helper} — {finding['evidence'].strip()}")
         out.append(f"- **Problem:** {finding['problem'].strip()}")
         if str(finding.get("repro") or "").strip():
             out.append(f"- **Repro:** {finding['repro'].strip()}")
-        out.append(f"- **Suggested fix:** {finding['fix'].strip()}")
+        size = f" ({finding['fix_size']})" if finding.get("fix_size") in FIX_SIZES else ""
+        out.append(f"- **Suggested fix{size}:** {finding['fix'].strip()}")
 
     commented = postable(findings)
     skipped = [f for f in findings if f not in commented]
@@ -755,7 +789,7 @@ def main():
     found = worker_findings(run_dir, context["workers"], review.get("reviewers") or {})
     errors = validate(review, context["workers"], found, args.draft)
     if not errors and not args.draft:
-        errors = severity_errors(review, context["workers"], found)
+        errors = severity_errors(review, context["workers"], found) + cause_errors(review)
     if errors:
         print("review.json is not ready:\n- " + "\n- ".join(errors), file=sys.stderr)
         sys.exit(1)
