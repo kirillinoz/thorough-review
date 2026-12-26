@@ -4,6 +4,10 @@ A multi-agent pull request review for [Orca](https://github.com/stablyai/orca). 
 look for bugs independently, every finding is reproduced on your machine, and you get a
 who-found-what matrix plus PR comments ready to post.
 
+> **This is the last standalone version.** The skill and the plugin work as described here, but this
+> repository is archived and gets no updates. The work goes on in Reven, a desktop app that is not
+> public yet. A link will follow here once it is.
+
 It runs on the Claude Code and Codex accounts that Orca is already signed in to. It is a Claude
 Code skill (the review itself) plus an optional Orca plugin (a **Review PR** button). Codex or
 Antigravity can [run the review](#another-main-agent-than-claude) instead of Claude.
@@ -99,8 +103,8 @@ created from the PR head.
 
 `--known` names a text file with what is known about the change: findings of the first review and
 comments, in any form. Each reviewer first looks without it, then reads it, leaves out what it has
-and goes on where it has nothing. [Reven](https://github.com/kirillinoz/reven) writes that file for
-you. Without the option the reviewers know nothing of an earlier review.
+and goes on where it has nothing. The `report.md` of the first review will do. Without the option the
+reviewers know nothing of an earlier review.
 
 The button always starts Claude, on the model and effort set in Settings → Plugins → Thorough
 Review. A typed prompt runs in whichever chat you type it into, so start that chat on Opus 5.6
@@ -146,14 +150,6 @@ python3 ~/.claude/skills/thorough-review/scripts/post.py .thorough-review/<run> 
 
 The matrix of who found what stays in the chat and in `report.md`. It is for you, not the PR
 author.
-
-### The desktop app
-
-With [Reven](https://github.com/kirillinoz/reven), a desktop app for macOS, installed, every
-review also opens there: a map of where the change sits, its steps in pseudo-code next to
-the exact diff, and the drafts on the lines where GitHub will show them, to edit, add to and
-post. Whether it opens by itself is one of the app's settings; `TR_VIEWER=off` keeps the skill
-from starting it. Without the app nothing changes.
 
 ## Before you run it
 
@@ -227,8 +223,7 @@ API or a quote reply, which is why they never hold the text of findings you chos
   in `~/.claude/skills/thorough-review/`.
 - `~/.claude/skills/thorough-review/projects.json` says which of these reviewers look at a project,
   by its name on GitHub: `{"owner/repo": ["codex"]}`. A project that is not in it gets all of them, and
-  `--reviewers` goes before it. [Reven](https://github.com/kirillinoz/reven) writes this file for
-  you; `install.sh` leaves it alone.
+  `--reviewers` goes before it. You create this file yourself; `install.sh` leaves it alone.
 - `repro_workers` in the same file sets `min_rows` (rows left before repro workers start,
   default 6), `max_workers` (default 3), and their agent, model and effort. What is left out is
   the same as for `main`.
@@ -253,7 +248,7 @@ skill/thorough-review/
   scripts/repro_workers.py    plans, starts, collects and cleans up repro workers
   scripts/render.py           status, matrix checks, report, the PR comment format
   scripts/post.py             posts chosen findings as one GitHub review and records them
-  scripts/viewer.py           tells the desktop app about a new run, when it is installed
+  scripts/viewer.py           tells the Reven app about a new run; does nothing without the app
   scripts/stats.py            per-reviewer statistics from posted reviews and local run folders
   scripts/guard_local_only.py the local-only hook
   scripts/guard_hook.py       adds that hook to Codex or Antigravity

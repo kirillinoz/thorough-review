@@ -25,11 +25,6 @@
         "id": "review-pr",
         "title": "Thorough Review: Review PR in This Workspace",
         "when": "workspace"
-      },
-      {
-        "id": "open-reven",
-        "title": "Thorough Review: Open in Reven",
-        "when": "workspace"
       }
     ],
     "statusBarItems": [
